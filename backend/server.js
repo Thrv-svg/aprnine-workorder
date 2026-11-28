@@ -5,27 +5,56 @@ import mysql from 'mysql2/promise';
 import multer from 'multer';
 import jwt from 'jsonwebtoken';
 import { OAuth2Client } from 'google-auth-library';
+import { v2 as cloudinary } from 'cloudinary';
 import fs from 'fs';
 import path from 'path';
 
 const app = express();
+app.set('trust proxy', 1);
 
-const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN || 'http://localhost:5174';
+const ALLOWED_ORIGINS = (
+  process.env.FRONTEND_ORIGINS ||
+  process.env.FRONTEND_ORIGIN ||
+  'http://localhost:5174'
+)
+  .split(',')
+  .map((o) => o.trim().replace(/\/$/, ''))
+  .filter(Boolean);
+
 const GOOGLE_CLIENT_ID = (process.env.GOOGLE_CLIENT_ID || '').trim();
 const OWNER_EMAIL = (process.env.OWNER_EMAIL || '').trim().toLowerCase();
 const JWT_SECRET = process.env.JWT_SECRET;
 const COOKIE_NAME = 'aprnine_session';
 
 if (!JWT_SECRET) {
-  console.error('FATAL: JWT_SECRET belum diset di .env');
+  console.error('FATAL: JWT_SECRET belum diset di environment variables');
   process.exit(1);
 }
 
 const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID);
 
+const HAS_CLOUDINARY = Boolean(
+  process.env.CLOUDINARY_CLOUD_NAME &&
+    process.env.CLOUDINARY_API_KEY &&
+    process.env.CLOUDINARY_API_SECRET
+);
+
+if (HAS_CLOUDINARY) {
+  cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key: process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET,
+  });
+}
+
 app.use(
   cors({
-    origin: FRONTEND_ORIGIN,
+    origin: (origin, cb) => {
+      if (!origin || ALLOWED_ORIGINS.includes(origin.replace(/\/$/, ''))) {
+        return cb(null, true);
+      }
+      return cb(new Error(`Origin ${origin} tidak diizinkan oleh CORS`));
+    },
     credentials: true,
   })
 );
@@ -33,20 +62,12 @@ app.use(express.json());
 app.use(cookieParser());
 
 const UPLOAD_DIR = '/app/uploads';
-if (!fs.existsSync(UPLOAD_DIR)) {
+if (!HAS_CLOUDINARY && !fs.existsSync(UPLOAD_DIR)) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 }
 
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname || '.jpg').toLowerCase();
-    cb(null, `work-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`);
-  },
-});
-
 const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     if (file.mimetype && file.mimetype.startsWith('image/')) {
@@ -57,39 +78,87 @@ const upload = multer({
   },
 });
 
+async function saveUploadedPhoto(file) {
+  if (!file) return null;
+
+  if (HAS_CLOUDINARY) {
+    const dataUri = `data:${file.mimetype};base64,${file.buffer.toString('base64')}`;
+    const result = await cloudinary.uploader.upload(dataUri, {
+      folder: 'aprnine-workorder',
+      resource_type: 'image',
+    });
+    return result.secure_url;
+  }
+
+  const ext = path.extname(file.originalname || '.jpg').toLowerCase() || '.jpg';
+  const filename = `work-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`;
+  fs.writeFileSync(path.join(UPLOAD_DIR, filename), file.buffer);
+  return `/uploads/${filename}`;
+}
+
 const pool = mysql.createPool({
   host: process.env.DB_HOST,
   port: Number(process.env.DB_PORT || 3306),
   database: process.env.DB_NAME,
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD,
+  ssl:
+    process.env.DB_SSL === 'true'
+      ? { minVersion: 'TLSv1.2', rejectUnauthorized: true }
+      : undefined,
   waitForConnections: true,
   connectionLimit: 10,
 });
 
-function getDateRange(query) {
-  const start = query.start_date || '2026-11-18';
-  const end = query.end_date || '2026-11-24';
-  return { start, end };
+function getCurrentWeekRange() {
+  const now = new Date();
+  const day = now.getDay();
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  const monday = new Date(now);
+  monday.setDate(now.getDate() + diffToMonday);
+  const sunday = new Date(monday);
+  sunday.setDate(monday.getDate() + 6);
+  const toIso = (d) => d.toISOString().slice(0, 10);
+  return { start: toIso(monday), end: toIso(sunday) };
 }
 
-function setSessionCookie(res, user) {
-  const token = jwt.sign(
-    { uid: user.id, sub: user.google_sub },
-    JWT_SECRET,
-    { expiresIn: '7d' }
-  );
+function getDateRange(query) {
+  const fallback = getCurrentWeekRange();
+  return {
+    start: query.start_date || fallback.start,
+    end: query.end_date || fallback.end,
+  };
+}
+
+function createSessionToken(user) {
+  return jwt.sign({ uid: user.id, sub: user.google_sub }, JWT_SECRET, { expiresIn: '7d' });
+}
+
+function setSessionCookie(res, token) {
+  const isProd = process.env.NODE_ENV === 'production';
   res.cookie(COOKIE_NAME, token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
+    secure: isProd,
+    sameSite: isProd ? 'none' : 'lax',
     path: '/',
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
 }
 
+function clearSessionCookie(res) {
+  const isProd = process.env.NODE_ENV === 'production';
+  res.clearCookie(COOKIE_NAME, {
+    path: '/',
+    secure: isProd,
+    sameSite: isProd ? 'none' : 'lax',
+  });
+}
+
 async function requireAuth(req, res, next) {
-  const token = req.cookies?.[COOKIE_NAME];
+  const authHeader = req.headers.authorization || '';
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+  const token = bearerToken || req.cookies?.[COOKIE_NAME];
+
   if (!token) {
     return res.status(401).json({ error: 'Sesi tidak ditemukan. Silakan login dengan Google.' });
   }
@@ -102,19 +171,19 @@ async function requireAuth(req, res, next) {
     );
 
     if (!user || !user.is_active || user.google_sub !== decoded.sub) {
-      res.clearCookie(COOKIE_NAME, { path: '/' });
+      clearSessionCookie(res);
       return res.status(401).json({ error: 'Akun tidak valid atau nonaktif.' });
     }
 
     if (user.role === 'owner' && (!OWNER_EMAIL || (user.email || '').toLowerCase() !== OWNER_EMAIL)) {
-      res.clearCookie(COOKIE_NAME, { path: '/' });
+      clearSessionCookie(res);
       return res.status(403).json({ error: 'Akses Owner hanya diizinkan untuk akun Google resmi admin.' });
     }
 
     req.user = user;
     next();
   } catch {
-    res.clearCookie(COOKIE_NAME, { path: '/' });
+    clearSessionCookie(res);
     return res.status(401).json({ error: 'Sesi kedaluwarsa. Silakan login kembali.' });
   }
 }
@@ -128,7 +197,25 @@ function requireRole(allowedRole) {
   };
 }
 
-app.use('/uploads', requireAuth, express.static(UPLOAD_DIR));
+if (!HAS_CLOUDINARY) {
+  app.use('/uploads', requireAuth, express.static(UPLOAD_DIR));
+}
+
+// Healthcheck untuk verifikasi deploy Render & koneksi database cloud
+app.get('/api/health', async (_req, res) => {
+  try {
+    await pool.query('SELECT 1');
+    res.json({
+      status: 'ok',
+      database: 'connected',
+      storage: HAS_CLOUDINARY ? 'cloudinary' : 'local',
+    });
+  } catch (err) {
+    res.status(500).json({ status: 'error', database: err.code || err.message });
+  }
+});
+
+// ==================== AUTH ROUTES (GOOGLE OAUTH) ====================
 
 app.post('/api/auth/google', async (req, res) => {
   const { credential } = req.body;
@@ -136,10 +223,10 @@ app.post('/api/auth/google', async (req, res) => {
     return res.status(400).json({ error: 'Token Google tidak ditemukan.' });
   }
   if (!GOOGLE_CLIENT_ID || GOOGLE_CLIENT_ID.includes('GANTI_DENGAN')) {
-    return res.status(500).json({ error: 'GOOGLE_CLIENT_ID belum dikonfigurasi di .env' });
+    return res.status(500).json({ error: 'GOOGLE_CLIENT_ID belum dikonfigurasi' });
   }
   if (!OWNER_EMAIL || OWNER_EMAIL.includes('ganti.dengan')) {
-    return res.status(500).json({ error: 'OWNER_EMAIL belum dikonfigurasi di .env' });
+    return res.status(500).json({ error: 'OWNER_EMAIL belum dikonfigurasi' });
   }
 
   try {
@@ -171,6 +258,7 @@ app.post('/api/auth/google', async (req, res) => {
       );
 
       if (bySub) {
+        // Role tidak pernah di-UPDATE (1 akun = 1 role permanen)
         await conn.query(
           'UPDATE users SET name = ?, email = ?, avatar_url = ? WHERE id = ?',
           [displayName, email, avatarUrl, bySub.id]
@@ -188,58 +276,21 @@ app.post('/api/auth/google', async (req, res) => {
             [googleSub, displayName, avatarUrl, byEmail.id]
           );
           user = { ...byEmail, google_sub: googleSub, name: displayName, avatar_url: avatarUrl };
-        } else if (isDesignatedOwner) {
-          const [[seedOwner]] = await conn.query(
-            `SELECT id, role, position, is_active FROM users
-             WHERE role = 'owner' AND google_sub IS NULL AND email IS NULL
-             ORDER BY id ASC LIMIT 1 FOR UPDATE`
-          );
-
-          if (seedOwner) {
-            await conn.query(
-              'UPDATE users SET google_sub = ?, email = ?, name = ?, avatar_url = ? WHERE id = ?',
-              [googleSub, email, displayName, avatarUrl, seedOwner.id]
-            );
-            user = {
-              id: seedOwner.id,
-              google_sub: googleSub,
-              name: displayName,
-              email,
-              role: 'owner',
-              position: seedOwner.position,
-              avatar_url: avatarUrl,
-              is_active: seedOwner.is_active,
-            };
-          } else {
-            const [ins] = await conn.query(
-              `INSERT INTO users (google_sub, name, email, role, position, avatar_url, is_active)
-               VALUES (?, ?, ?, 'owner', 'Owner / Admin', ?, 1)`,
-              [googleSub, displayName, email, avatarUrl]
-            );
-            user = {
-              id: ins.insertId,
-              google_sub: googleSub,
-              name: displayName,
-              email,
-              role: 'owner',
-              position: 'Owner / Admin',
-              avatar_url: avatarUrl,
-              is_active: 1,
-            };
-          }
         } else {
+          const assignedRole = isDesignatedOwner ? 'owner' : 'karyawan';
+          const assignedPosition = isDesignatedOwner ? 'Owner / Admin' : 'Karyawan Produksi';
           const [ins] = await conn.query(
             `INSERT INTO users (google_sub, name, email, role, position, avatar_url, is_active)
-             VALUES (?, ?, ?, 'karyawan', 'Karyawan Produksi', ?, 1)`,
-            [googleSub, displayName, email, avatarUrl]
+             VALUES (?, ?, ?, ?, ?, ?, 1)`,
+            [googleSub, displayName, email, assignedRole, assignedPosition, avatarUrl]
           );
           user = {
             id: ins.insertId,
             google_sub: googleSub,
             name: displayName,
             email,
-            role: 'karyawan',
-            position: 'Karyawan Produksi',
+            role: assignedRole,
+            position: assignedPosition,
             avatar_url: avatarUrl,
             is_active: 1,
           };
@@ -262,8 +313,11 @@ app.post('/api/auth/google', async (req, res) => {
       return res.status(403).json({ error: 'Akun Google ini tidak terdaftar sebagai Owner resmi.' });
     }
 
-    setSessionCookie(res, user);
+    const token = createSessionToken(user);
+    setSessionCookie(res, token);
+
     res.json({
+      token,
       user: {
         id: user.id,
         name: user.name,
@@ -295,9 +349,11 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
 });
 
 app.post('/api/auth/logout', (_req, res) => {
-  res.clearCookie(COOKIE_NAME, { path: '/' });
+  clearSessionCookie(res);
   res.json({ message: 'Berhasil keluar' });
 });
+
+// ==================== MASTER DATA ====================
 
 app.get('/api/customers', requireAuth, async (_req, res) => {
   try {
@@ -307,6 +363,8 @@ app.get('/api/customers', requireAuth, async (_req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+// ==================== KARYAWAN ROUTES ====================
 
 app.get('/api/employee/dashboard', requireAuth, requireRole('karyawan'), async (req, res) => {
   const { start, end } = getDateRange(req.query);
@@ -348,9 +406,10 @@ app.post(
     const pricePerItem = stitch * 0.15;
     const totalWorkValue = pricePerItem * qty;
     const employeeWage = totalWorkValue * 0.25;
-    const photoUrl = req.file ? `/uploads/${req.file.filename}` : null;
 
     try {
+      const photoUrl = await saveUploadedPhoto(req.file);
+
       const [result] = await pool.query(
         `INSERT INTO work_submissions (
           user_id, customer_id, item_name, stitch_per_item, quantity_pcs,
@@ -381,6 +440,8 @@ app.post(
     }
   }
 );
+
+// ==================== SHARED ROUTES (ISOLASI DATA) ====================
 
 app.get('/api/submissions', requireAuth, async (req, res) => {
   const { status, start_date, end_date } = req.query;
@@ -505,6 +566,8 @@ app.get('/api/payroll/payments', requireAuth, async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+// ==================== OWNER-ONLY ROUTES ====================
 
 app.get('/api/owner/dashboard', requireAuth, requireRole('owner'), async (req, res) => {
   const { start, end } = getDateRange(req.query);
@@ -706,7 +769,7 @@ app.post('/api/payroll/pay', requireAuth, requireRole('owner'), async (req, res)
 
 const port = Number(process.env.PORT || 3000);
 app.listen(port, '0.0.0.0', async () => {
-  console.log(`APR NINE WORK SYSTEM API (Google OAuth + Strict RBAC) berjalan di port ${port}`);
+  console.log(`APR NINE WORK SYSTEM API berjalan di port ${port} (Storage: ${HAS_CLOUDINARY ? 'Cloudinary' : 'Local'})`);
   try {
     const conn = await pool.getConnection();
     console.log(`Terkoneksi ke MySQL ${process.env.DB_HOST} -> database ${process.env.DB_NAME}`);

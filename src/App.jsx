@@ -12,20 +12,55 @@ import {
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL;
 const SERVER_BASE = API_BASE.replace(/\/api\/?$/, '');
+const TOKEN_KEY = 'aprnine_auth_token';
 
-const apiFetch = (url, options = {}) =>
-  fetch(url, {
+const getStoredToken = () => localStorage.getItem(TOKEN_KEY) || '';
+const saveStoredToken = (token) => {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+};
+
+const apiFetch = (url, options = {}) => {
+  const token = getStoredToken();
+  const headers = new Headers(options.headers || {});
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  return fetch(url, {
     credentials: 'include',
     ...options,
+    headers,
   });
+};
+
+const resolvePhotoUrl = (photoUrl) => {
+  if (!photoUrl) return '';
+  if (/^https?:\/\//i.test(photoUrl)) return photoUrl;
+  return `${SERVER_BASE}${photoUrl}`;
+};
+
+function getInitialWeekRange() {
+  const now = new Date();
+  const day = now.getDay();
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  const monday = new Date(now);
+  monday.setDate(now.getDate() + diffToMonday);
+  const sunday = new Date(monday);
+  sunday.setDate(monday.getDate() + 6);
+  const toIso = (d) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return { start: toIso(monday), end: toIso(sunday), today: toIso(now) };
+}
 
 export default function App() {
+  const initialDates = getInitialWeekRange();
+
   const [authLoading, setAuthLoading] = useState(true);
   const [currentUser, setCurrentUser] = useState(null);
   const [customers, setCustomers] = useState([]);
 
-  const [startDate, setStartDate] = useState('2026-11-18');
-  const [endDate, setEndDate] = useState('2026-11-24');
+  const [startDate, setStartDate] = useState(initialDates.start);
+  const [endDate, setEndDate] = useState(initialDates.end);
 
   const [empTab, setEmpTab] = useState('beranda');
   const [ownerTab, setOwnerTab] = useState('beranda');
@@ -53,7 +88,7 @@ export default function App() {
   const [formItemName, setFormItemName] = useState('');
   const [formStitch, setFormStitch] = useState('');
   const [formQty, setFormQty] = useState('');
-  const [formDate, setFormDate] = useState('2026-11-24');
+  const [formDate, setFormDate] = useState(initialDates.today);
   const [formPhoto, setFormPhoto] = useState(null);
   const [formPhotoPreview, setFormPhotoPreview] = useState('');
 
@@ -69,7 +104,10 @@ export default function App() {
   useEffect(() => {
     apiFetch(`${API_BASE}/auth/me`)
       .then(async (res) => {
-        if (!res.ok) return null;
+        if (!res.ok) {
+          saveStoredToken('');
+          return null;
+        }
         const data = await res.json();
         return data.user || null;
       })
@@ -101,6 +139,9 @@ export default function App() {
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Login Google gagal');
+        if (data.token) {
+          saveStoredToken(data.token);
+        }
         setCurrentUser(data.user);
         setEmpTab('beranda');
         setOwnerTab('beranda');
@@ -113,7 +154,12 @@ export default function App() {
   );
 
   const handleLogout = async () => {
-    await apiFetch(`${API_BASE}/auth/logout`, { method: 'POST' });
+    try {
+      await apiFetch(`${API_BASE}/auth/logout`, { method: 'POST' });
+    } catch {
+      // tetap bersihkan sesi lokal walau server sedang sleep
+    }
+    saveStoredToken('');
     if (window.google?.accounts?.id) {
       window.google.accounts.id.disableAutoSelect();
     }
@@ -129,6 +175,7 @@ export default function App() {
         apiFetch(`${API_BASE}/payroll/payments`),
       ]);
       if (dashRes.status === 401) {
+        saveStoredToken('');
         setCurrentUser(null);
         return;
       }
@@ -149,6 +196,7 @@ export default function App() {
         apiFetch(`${API_BASE}/payroll/payments?status=${encodeURIComponent(paymentTabStatus)}`),
       ]);
       if (dashRes.status === 401) {
+        saveStoredToken('');
         setCurrentUser(null);
         return;
       }
@@ -331,7 +379,7 @@ export default function App() {
 
   const renderThumb = (photoUrl) => {
     if (photoUrl) {
-      return <img className="job-thumb" src={`${SERVER_BASE}${photoUrl}`} alt="Hasil Bordir" />;
+      return <img className="job-thumb" src={resolvePhotoUrl(photoUrl)} alt="Hasil Bordir" />;
     }
     return <div className="job-thumb-placeholder">APR NINE</div>;
   };
@@ -397,7 +445,7 @@ export default function App() {
         {detailJob.photo_url ? (
           <img
             className="detail-banner"
-            src={`${SERVER_BASE}${detailJob.photo_url}`}
+            src={resolvePhotoUrl(detailJob.photo_url)}
             alt={detailJob.item_name}
           />
         ) : (
