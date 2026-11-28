@@ -45,6 +45,13 @@ const readJson = async (res) => {
   }
 };
 
+// Seperti readJson, tapi melempar error kalau server menjawab gagal.
+const readOk = async (res) => {
+  const data = await readJson(res);
+  if (!res.ok) throw new Error(data.error || `Kode ${res.status}`);
+  return data;
+};
+
 const resolvePhotoUrl = (photoUrl) => {
   if (!photoUrl) return '';
   if (/^https?:\/\//i.test(photoUrl)) return photoUrl;
@@ -105,6 +112,7 @@ export default function App() {
   const [formPhotoPreview, setFormPhotoPreview] = useState('');
   const [jobSubmitting, setJobSubmitting] = useState(false);
   const [photoProcessing, setPhotoProcessing] = useState(false);
+  const [closingPeriod, setClosingPeriod] = useState(false);
   const [photoInputKey, setPhotoInputKey] = useState(0);
   const jobSubmittingRef = useRef(false);
 
@@ -248,6 +256,16 @@ export default function App() {
     setDetailJob(null);
   };
 
+  // Sesi habis / akun dicabut Admin: keluar dan beri tahu alasannya.
+  const handleSessionLost = useCallback(() => {
+    saveStoredToken('');
+    setCurrentUser(null);
+    setAuthNotice({
+      type: 'error',
+      text: 'Sesi berakhir atau akses akun dicabut. Silakan login lagi.',
+    });
+  }, []);
+
   const loadEmployeeData = useCallback(async () => {
     try {
       const [dashRes, subRes, payRes] = await Promise.all([
@@ -256,47 +274,67 @@ export default function App() {
         apiFetch(`${API_BASE}/payroll/payments`),
       ]);
       if (dashRes.status === 401) {
-        saveStoredToken('');
-        setCurrentUser(null);
+        handleSessionLost();
         return;
       }
-      setEmpDashboard(await dashRes.json());
-      setEmpSubmissions(await subRes.json());
-      setEmpPayments(await payRes.json());
-    } catch {
-      showMessage('error', 'Gagal memuat data karyawan');
+      // Kalau salah satu gagal, data lama tetap dipakai (tidak ditimpa pesan error -> layar putih).
+      const [dash, subs, pays] = await Promise.all([
+        readOk(dashRes),
+        readOk(subRes),
+        readOk(payRes),
+      ]);
+      setEmpDashboard(dash);
+      setEmpSubmissions(subs);
+      setEmpPayments(pays);
+    } catch (err) {
+      showMessage('error', `Gagal memuat data karyawan. ${err.message || ''}`.trim());
     }
-  }, [startDate, endDate, empStatusFilter, showMessage]);
+  }, [startDate, endDate, empStatusFilter, showMessage, handleSessionLost]);
 
-  const loadOwnerData = useCallback(async () => {
+  const loadOwnerData = useCallback(async ({ paymentStatus } = {}) => {
+    const payStatus = paymentStatus || paymentTabStatus;
     try {
       const [dashRes, verRes, recRes, payRes, accRes] = await Promise.all([
         apiFetch(`${API_BASE}/owner/dashboard?start_date=${startDate}&end_date=${endDate}`),
         apiFetch(`${API_BASE}/submissions?status=${encodeURIComponent(verifyStatusFilter)}`),
         apiFetch(`${API_BASE}/payroll/recap?start_date=${startDate}&end_date=${endDate}`),
-        apiFetch(`${API_BASE}/payroll/payments?status=${encodeURIComponent(paymentTabStatus)}`),
+        apiFetch(`${API_BASE}/payroll/payments?status=${encodeURIComponent(payStatus)}`),
         apiFetch(`${API_BASE}/owner/accounts?status=${accountStatusFilter}`),
       ]);
       if (dashRes.status === 401) {
-        saveStoredToken('');
-        setCurrentUser(null);
+        handleSessionLost();
         return;
       }
-      setOwnerDashboard(await dashRes.json());
-      setVerifySubmissions(await verRes.json());
-      setRecapData(await recRes.json());
-      if (accRes.ok) setAccounts(await accRes.json());
-      const payData = await payRes.json();
+      // Kalau salah satu gagal, data lama tetap dipakai (tidak ditimpa pesan error -> layar putih).
+      const [dash, ver, rec, payData, acc] = await Promise.all([
+        readOk(dashRes),
+        readOk(verRes),
+        readOk(recRes),
+        readOk(payRes),
+        readOk(accRes),
+      ]);
+      setOwnerDashboard(dash);
+      setVerifySubmissions(ver);
+      setRecapData(rec);
+      setAccounts(acc);
       setPaymentsList(payData);
-      if (paymentTabStatus === 'Belum Dibayar') {
+      if (payStatus === 'Belum Dibayar') {
         setSelectedPaymentIds(payData.map((p) => p.id));
       } else {
         setSelectedPaymentIds([]);
       }
-    } catch {
-      showMessage('error', 'Gagal memuat data owner');
+    } catch (err) {
+      showMessage('error', `Gagal memuat data Admin. ${err.message || ''}`.trim());
     }
-  }, [startDate, endDate, verifyStatusFilter, paymentTabStatus, accountStatusFilter, showMessage]);
+  }, [
+    startDate,
+    endDate,
+    verifyStatusFilter,
+    paymentTabStatus,
+    accountStatusFilter,
+    showMessage,
+    handleSessionLost,
+  ]);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -424,6 +462,15 @@ export default function App() {
   };
 
   const handleClosePeriod = async () => {
+    if (closingPeriod) return;
+    if (
+      !window.confirm(
+        `Tutup periode ${periodLabel}? Setelah ditutup, pekerjaan di periode ini tidak bisa ditambah atau diubah.`
+      )
+    ) {
+      return;
+    }
+    setClosingPeriod(true);
     try {
       const res = await apiFetch(`${API_BASE}/payroll/close-period`, {
         method: 'POST',
@@ -436,12 +483,15 @@ export default function App() {
       });
       const data = await readJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menutup periode');
-      showMessage('success', data.message);
+      // Muat data dulu, baru pindah tab: kalau tidak, daftar gaji sempat tampil kosong.
+      await loadOwnerData({ paymentStatus: 'Belum Dibayar' });
       setPaymentTabStatus('Belum Dibayar');
       setOwnerTab('pembayaran');
-      loadOwnerData();
+      showMessage('success', data.message);
     } catch (err) {
       showMessage('error', err.message);
+    } finally {
+      setClosingPeriod(false);
     }
   };
 
@@ -458,6 +508,18 @@ export default function App() {
   const handleRecordPayment = async () => {
     if (!selectedPaymentIds.length) {
       showMessage('error', 'Pilih minimal 1 karyawan untuk dicatat pembayarannya');
+      return;
+    }
+    // Semua tagihan otomatis tercentang, jadi pastikan Admin memang sudah membayar semuanya.
+    const names = paymentsList
+      .filter((p) => selectedPaymentIds.includes(p.id))
+      .map((p) => `- ${p.employee_name} (${p.period_label}): ${formatRupiah(p.total_wage)}`)
+      .join('\n');
+    if (
+      !window.confirm(
+        `Catat sebagai SUDAH DIBAYAR?\n\n${names}\n\nTotal: ${formatRupiah(selectedPaymentTotal)}`
+      )
+    ) {
       return;
     }
     try {
@@ -1410,14 +1472,33 @@ export default function App() {
               </table>
 
               <div className="verify-actions">
-                <button
-                  type="button"
-                  className="btn btn-navy btn-full"
-                  disabled={!recapData?.rows?.length}
-                  onClick={handleClosePeriod}
-                >
-                  Tutup Periode &amp; Buat Penggajian
-                </button>
+                {recapData?.closed_period ? (
+                  <>
+                    <p className="muted">
+                      Periode ini sudah ditutup dan daftar gajinya sudah dibuat. Pekerjaan di
+                      tanggal ini tidak bisa ditambah atau diubah lagi.
+                    </p>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-full"
+                      onClick={() => {
+                        setPaymentTabStatus('Belum Dibayar');
+                        setOwnerTab('pembayaran');
+                      }}
+                    >
+                      Lihat Pembayaran Gaji
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-navy btn-full"
+                    disabled={!recapData?.rows?.length || closingPeriod}
+                    onClick={handleClosePeriod}
+                  >
+                    {closingPeriod ? 'Menutup periode...' : 'Tutup Periode & Buat Penggajian'}
+                  </button>
+                )}
               </div>
             </section>
           )}
