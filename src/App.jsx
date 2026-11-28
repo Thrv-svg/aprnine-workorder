@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import './App.css';
 import GoogleLoginButton from './components/GoogleLoginButton';
+import { compressImage } from './utils/image';
 import ProductivityChart from './components/ProductivityChart';
 import {
   formatDateShort,
@@ -31,6 +32,17 @@ const apiFetch = (url, options = {}) => {
     ...options,
     headers,
   });
+};
+
+// Respons error dari server/hosting tidak selalu JSON (mis. "Request Entity Too Large").
+const readJson = async (res) => {
+  const text = await res.text();
+  try {
+    return text ? JSON.parse(text) : {};
+  } catch {
+    if (res.status === 413) return { error: 'Ukuran foto terlalu besar. Coba foto lain.' };
+    return { error: `Server sedang bermasalah (kode ${res.status}). Coba lagi sebentar.` };
+  }
 };
 
 const resolvePhotoUrl = (photoUrl) => {
@@ -91,6 +103,10 @@ export default function App() {
   const [formDate, setFormDate] = useState(initialDates.today);
   const [formPhoto, setFormPhoto] = useState(null);
   const [formPhotoPreview, setFormPhotoPreview] = useState('');
+  const [jobSubmitting, setJobSubmitting] = useState(false);
+  const [photoProcessing, setPhotoProcessing] = useState(false);
+  const [photoInputKey, setPhotoInputKey] = useState(0);
+  const jobSubmittingRef = useRef(false);
 
   const [feedback, setFeedback] = useState({ type: '', text: '' });
 
@@ -117,7 +133,7 @@ export default function App() {
           saveStoredToken('');
           return null;
         }
-        const data = await res.json();
+        const data = await readJson(res);
         return data.user || null;
       })
       .then((user) => setCurrentUser(user))
@@ -147,7 +163,7 @@ export default function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ credential }),
         });
-        const data = await res.json();
+        const data = await readJson(res);
         if (res.status === 403 && data.account_status) {
           setAuthNotice({
             type: data.account_status === 'pending' ? 'info' : 'error',
@@ -185,7 +201,7 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ credential: registration.credential, name: registerName }),
       });
-      const data = await res.json();
+      const data = await readJson(res);
       if (!res.ok) {
         // Token Google kedaluwarsa: ulangi dari tombol Google.
         if (res.status === 401) setRegistration(null);
@@ -209,7 +225,7 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status }),
       });
-      const data = await res.json();
+      const data = await readJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal mengubah status akun');
       showMessage('success', data.message);
       loadOwnerData();
@@ -294,7 +310,7 @@ export default function App() {
   const openDetail = async (id, backTo) => {
     try {
       const res = await apiFetch(`${API_BASE}/submissions/${id}`);
-      const data = await res.json();
+      const data = await readJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal memuat detail pekerjaan');
       setDetailJob(data);
       setDetailBackTab(backTo);
@@ -311,20 +327,39 @@ export default function App() {
   const liveTotalValue = livePricePerItem * liveQty;
   const liveEmployeeWage = liveTotalValue * 0.25;
 
-  const handlePhotoChange = (e) => {
+  const handlePhotoChange = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setFormPhoto(file);
-    setFormPhotoPreview(URL.createObjectURL(file));
+    setPhotoProcessing(true);
+    try {
+      const compressed = await compressImage(file);
+      setFormPhoto(compressed);
+      setFormPhotoPreview(URL.createObjectURL(compressed));
+    } catch (err) {
+      handleRemovePhoto();
+      showMessage('error', err.message);
+    } finally {
+      setPhotoProcessing(false);
+    }
   };
 
   const handleRemovePhoto = () => {
     setFormPhoto(null);
     setFormPhotoPreview('');
+    // Reset input file supaya foto yang sama bisa dipilih lagi.
+    setPhotoInputKey((k) => k + 1);
   };
 
   const handleSubmitJob = async (e) => {
     e.preventDefault();
+    // Ref, bukan state: dua klik cepat bisa lolos sebelum state sempat ter-update.
+    if (jobSubmittingRef.current || photoProcessing) return;
+    if (!formPhoto) {
+      showMessage('error', 'Foto hasil pekerjaan wajib diunggah.');
+      return;
+    }
+    jobSubmittingRef.current = true;
+    setJobSubmitting(true);
     const fd = new FormData();
     fd.append('customer_id', formCustomerId);
     fd.append('item_name', formItemName);
@@ -339,7 +374,7 @@ export default function App() {
 
     try {
       const res = await apiFetch(`${API_BASE}/submissions`, { method: 'POST', body: fd });
-      const data = await res.json();
+      const data = await readJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menyimpan pekerjaan');
       setFormItemName('');
       setFormStitch('');
@@ -350,6 +385,9 @@ export default function App() {
       loadEmployeeData();
     } catch (err) {
       showMessage('error', err.message);
+    } finally {
+      jobSubmittingRef.current = false;
+      setJobSubmitting(false);
     }
   };
 
@@ -374,7 +412,7 @@ export default function App() {
           admin_note: adminNote,
         }),
       });
-      const data = await res.json();
+      const data = await readJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal memverifikasi pekerjaan');
       setSelectedVerifyIds([]);
       setAdminNote('');
@@ -396,7 +434,7 @@ export default function App() {
           end_date: endDate,
         }),
       });
-      const data = await res.json();
+      const data = await readJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menutup periode');
       showMessage('success', data.message);
       setPaymentTabStatus('Belum Dibayar');
@@ -428,7 +466,7 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: selectedPaymentIds }),
       });
-      const data = await res.json();
+      const data = await readJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal mencatat pembayaran');
       setSelectedPaymentIds([]);
       showMessage('success', data.message);
@@ -881,6 +919,7 @@ export default function App() {
                     type="date"
                     className="input-control"
                     value={formDate}
+                    max={initialDates.today}
                     onChange={(e) => setFormDate(e.target.value)}
                     required
                   />
@@ -906,12 +945,15 @@ export default function App() {
                   <label htmlFor="photoFile">Foto Hasil Pekerjaan *</label>
                   <div className="photo-upload-row">
                     <input
+                      key={photoInputKey}
                       id="photoFile"
                       type="file"
                       accept="image/*"
                       className="input-control"
                       onChange={handlePhotoChange}
+                      disabled={photoProcessing || jobSubmitting}
                     />
+                    {photoProcessing && <span className="muted">Memproses foto...</span>}
                     {formPhotoPreview && (
                       <>
                         <img
@@ -931,8 +973,12 @@ export default function App() {
                   </div>
                 </div>
 
-                <button type="submit" className="btn btn-crimson btn-full">
-                  Simpan
+                <button
+                  type="submit"
+                  className="btn btn-crimson btn-full"
+                  disabled={jobSubmitting || photoProcessing}
+                >
+                  {jobSubmitting ? 'Menyimpan...' : 'Simpan'}
                 </button>
               </form>
             </section>
