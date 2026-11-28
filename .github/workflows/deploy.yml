@@ -30,23 +30,20 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # URL API & Google Client ID dibaca dari file .env.production di repo.
       - name: Check API URL
-        env:
-          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
         run: |
-          case "$VITE_API_BASE_URL" in
-            https://*/api) echo "API: $VITE_API_BASE_URL" ;;
+          API_URL=$(grep -E '^VITE_API_BASE_URL=' .env.production | cut -d= -f2-)
+          case "$API_URL" in
+            https://*/api) echo "API: $API_URL" ;;
             *)
-              echo "::error::Variable VITE_API_BASE_URL harus URL backend online, contoh https://aprnine-workorder-api.onrender.com/api (sekarang: '$VITE_API_BASE_URL')"
+              echo "::error::VITE_API_BASE_URL di .env.production harus URL backend online (sekarang: '$API_URL')"
               exit 1
               ;;
           esac
 
       - name: Build Vite
         run: npm run build
-        env:
-          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
-          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
