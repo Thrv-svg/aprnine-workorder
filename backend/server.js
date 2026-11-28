@@ -61,7 +61,7 @@ app.use(
 app.use(express.json());
 app.use(cookieParser());
 
-const UPLOAD_DIR = '/app/uploads';
+const UPLOAD_DIR = process.env.VERCEL ? '/tmp/uploads' : '/app/uploads';
 if (!HAS_CLOUDINARY && !fs.existsSync(UPLOAD_DIR)) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 }
@@ -767,6 +767,7 @@ app.post('/api/payroll/pay', requireAuth, requireRole('owner'), async (req, res)
   }
 });
 
+if (!process.env.VERCEL) {
 const port = Number(process.env.PORT || 3000);
 app.listen(port, '0.0.0.0', async () => {
   console.log(`APR NINE WORK SYSTEM API berjalan di port ${port} (Storage: ${HAS_CLOUDINARY ? 'Cloudinary' : 'Local'})`);
@@ -778,3 +779,6 @@ app.listen(port, '0.0.0.0', async () => {
     console.error('Gagal koneksi ke MySQL:', err.code || err.message);
   }
 });
+}
+
+export default app;
