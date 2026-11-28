@@ -1,0 +1,30 @@
+services:
+  frontend:
+    build: .
+    container_name: aprnine-wo-frontend
+    ports:
+      - "${FRONTEND_PORT:-5174}:5173"
+    env_file:
+      - .env
+    volumes:
+      - .:/app
+      - /app/node_modules
+
+  backend:
+    image: node:22-alpine
+    container_name: aprnine-wo-backend
+    working_dir: /app
+    ports:
+      - "${BACKEND_PORT:-3001}:3000"
+    env_file:
+      - .env
+    volumes:
+      - ./backend/package.json:/app/package.json
+      - ./backend/server.js:/app/server.js
+      - aprnine_uploads:/app/uploads
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: sh -c "npm install && npm start"
+
+volumes:
+  aprnine_uploads:
