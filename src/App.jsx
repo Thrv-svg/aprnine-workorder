@@ -94,6 +94,15 @@ export default function App() {
 
   const [feedback, setFeedback] = useState({ type: '', text: '' });
 
+  // Pendaftaran karyawan baru: credential Google disimpan sementara sampai nama diisi.
+  const [registration, setRegistration] = useState(null);
+  const [registerName, setRegisterName] = useState('');
+  const [registerSubmitting, setRegisterSubmitting] = useState(false);
+  const [authNotice, setAuthNotice] = useState({ type: '', text: '' });
+
+  const [accounts, setAccounts] = useState({ items: [], counts: {} });
+  const [accountStatusFilter, setAccountStatusFilter] = useState('pending');
+
   const periodLabel = formatPeriodLabel(startDate, endDate);
 
   const showMessage = useCallback((type, text) => {
@@ -131,6 +140,7 @@ export default function App() {
 
   const handleGoogleCredential = useCallback(
     async (credential) => {
+      setAuthNotice({ type: '', text: '' });
       try {
         const res = await apiFetch(`${API_BASE}/auth/google`, {
           method: 'POST',
@@ -138,7 +148,19 @@ export default function App() {
           body: JSON.stringify({ credential }),
         });
         const data = await res.json();
+        if (res.status === 403 && data.account_status) {
+          setAuthNotice({
+            type: data.account_status === 'pending' ? 'info' : 'error',
+            text: data.error,
+          });
+          return;
+        }
         if (!res.ok) throw new Error(data.error || 'Login Google gagal');
+        if (data.needs_registration) {
+          setRegistration({ credential, email: data.email });
+          setRegisterName('');
+          return;
+        }
         if (data.token) {
           saveStoredToken(data.token);
         }
@@ -152,6 +174,49 @@ export default function App() {
     },
     [showMessage]
   );
+
+  const handleRegister = async (e) => {
+    e.preventDefault();
+    if (!registration) return;
+    setRegisterSubmitting(true);
+    try {
+      const res = await apiFetch(`${API_BASE}/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ credential: registration.credential, name: registerName }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        // Token Google kedaluwarsa: ulangi dari tombol Google.
+        if (res.status === 401) setRegistration(null);
+        throw new Error(data.error || 'Pendaftaran gagal');
+      }
+      setRegistration(null);
+      setAuthNotice({ type: 'info', text: data.message });
+    } catch (err) {
+      showMessage('error', err.message);
+    } finally {
+      setRegisterSubmitting(false);
+    }
+  };
+
+  const handleAccountStatus = async (account, status) => {
+    const verb = status === 'approved' ? 'menyetujui' : 'menolak';
+    if (!window.confirm(`Yakin ${verb} akun "${account.name}" (${account.email})?`)) return;
+    try {
+      const res = await apiFetch(`${API_BASE}/owner/accounts/${account.id}/status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal mengubah status akun');
+      showMessage('success', data.message);
+      loadOwnerData();
+    } catch (err) {
+      showMessage('error', err.message);
+    }
+  };
 
   const handleLogout = async () => {
     try {
@@ -189,11 +254,12 @@ export default function App() {
 
   const loadOwnerData = useCallback(async () => {
     try {
-      const [dashRes, verRes, recRes, payRes] = await Promise.all([
+      const [dashRes, verRes, recRes, payRes, accRes] = await Promise.all([
         apiFetch(`${API_BASE}/owner/dashboard?start_date=${startDate}&end_date=${endDate}`),
         apiFetch(`${API_BASE}/submissions?status=${encodeURIComponent(verifyStatusFilter)}`),
         apiFetch(`${API_BASE}/payroll/recap?start_date=${startDate}&end_date=${endDate}`),
         apiFetch(`${API_BASE}/payroll/payments?status=${encodeURIComponent(paymentTabStatus)}`),
+        apiFetch(`${API_BASE}/owner/accounts?status=${accountStatusFilter}`),
       ]);
       if (dashRes.status === 401) {
         saveStoredToken('');
@@ -203,6 +269,7 @@ export default function App() {
       setOwnerDashboard(await dashRes.json());
       setVerifySubmissions(await verRes.json());
       setRecapData(await recRes.json());
+      if (accRes.ok) setAccounts(await accRes.json());
       const payData = await payRes.json();
       setPaymentsList(payData);
       if (paymentTabStatus === 'Belum Dibayar') {
@@ -213,7 +280,7 @@ export default function App() {
     } catch {
       showMessage('error', 'Gagal memuat data owner');
     }
-  }, [startDate, endDate, verifyStatusFilter, paymentTabStatus, showMessage]);
+  }, [startDate, endDate, verifyStatusFilter, paymentTabStatus, accountStatusFilter, showMessage]);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -390,6 +457,7 @@ export default function App() {
         <div className="auth-card">
           <div className="auth-logo">APR NINE WORK SYSTEM</div>
           <p className="muted">Memeriksa sesi login...</p>
+          <p className="muted">Jika server baru bangun, ini bisa butuh sampai 1 menit.</p>
         </div>
       </div>
     );
@@ -411,14 +479,57 @@ export default function App() {
             </div>
           )}
 
-          <GoogleLoginButton
-            onCredential={handleGoogleCredential}
-            onError={(msg) => showMessage('error', msg)}
-          />
+          {authNotice.text && (
+            <div className={`alert ${authNotice.type === 'error' ? 'alert-error' : 'alert-success'}`}>
+              {authNotice.text}
+            </div>
+          )}
+
+          {registration ? (
+            <form className="form-grid auth-register" onSubmit={handleRegister}>
+              <p className="muted">
+                Akun <strong>{registration.email}</strong> belum terdaftar. Isi nama lengkap Anda
+                sebagai karyawan. Nama ini tidak bisa diubah sendiri dan akan dicek oleh Admin.
+              </p>
+              <div className="field">
+                <label htmlFor="registerName">Nama Lengkap Karyawan *</label>
+                <input
+                  id="registerName"
+                  className="input-control"
+                  placeholder="Contoh: Budi Santoso"
+                  value={registerName}
+                  onChange={(e) => setRegisterName(e.target.value)}
+                  minLength={3}
+                  maxLength={100}
+                  autoComplete="name"
+                  autoFocus
+                  required
+                />
+              </div>
+              <button
+                type="submit"
+                className="btn btn-navy btn-full"
+                disabled={registerSubmitting || registerName.trim().length < 3}
+              >
+                {registerSubmitting ? 'Mengirim...' : 'Daftar sebagai Karyawan'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline btn-full"
+                onClick={() => setRegistration(null)}
+              >
+                Batal
+              </button>
+            </form>
+          ) : (
+            <GoogleLoginButton
+              onCredential={handleGoogleCredential}
+              onError={(msg) => showMessage('error', msg)}
+            />
+          )}
 
           <p className="auth-policy">
-            Hak akses (Karyawan atau Owner) ditentukan otomatis oleh server dan terikat permanen
-            pada 1 akun Google.
+            1 akun Google = 1 karyawan. Akun baru baru bisa dipakai setelah disetujui Admin.
           </p>
         </div>
       </div>
@@ -979,6 +1090,14 @@ export default function App() {
             >
               Pembayaran Gaji
             </button>
+            <button
+              type="button"
+              className={`nav-tab ${ownerTab === 'akun' ? 'active' : ''}`}
+              onClick={() => setOwnerTab('akun')}
+            >
+              Akun Karyawan
+              {Number(accounts.counts?.pending) > 0 && ` (${accounts.counts.pending})`}
+            </button>
           </nav>
 
           {ownerTab === 'beranda' && (
@@ -1333,6 +1452,77 @@ export default function App() {
                   </button>
                 </div>
               )}
+            </section>
+          )}
+
+          {ownerTab === 'akun' && (
+            <section className="card">
+              <div className="section-header">
+                <div>
+                  <h2>Akun Karyawan</h2>
+                  <p className="muted">
+                    Cek nama dan email Google sebelum menyetujui. Akun yang ditolak tidak bisa
+                    login atau mendaftar ulang dengan email yang sama.
+                  </p>
+                </div>
+              </div>
+
+              <div className="filter-pills">
+                {[
+                  ['pending', 'Menunggu'],
+                  ['approved', 'Disetujui'],
+                  ['rejected', 'Ditolak'],
+                ].map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={`pill ${accountStatusFilter === value ? 'active' : ''}`}
+                    onClick={() => setAccountStatusFilter(value)}
+                  >
+                    {label} ({Number(accounts.counts?.[value] || 0)})
+                  </button>
+                ))}
+              </div>
+
+              <div className="job-list">
+                {accounts.items.length === 0 && (
+                  <p className="empty-text">
+                    {accountStatusFilter === 'pending'
+                      ? 'Tidak ada pendaftaran yang menunggu persetujuan.'
+                      : 'Belum ada akun di daftar ini.'}
+                  </p>
+                )}
+
+                {accounts.items.map((a) => (
+                  <div key={a.id} className="job-card">
+                    <div className="job-info">
+                      <div className="job-title">{a.name}</div>
+                      <div className="job-meta">{a.email}</div>
+                      <div className="job-meta">Daftar: {formatDateTime(a.created_at)}</div>
+                    </div>
+                    <div className="job-right btn-row">
+                      {a.approval_status !== 'approved' && (
+                        <button
+                          type="button"
+                          className="btn btn-green"
+                          onClick={() => handleAccountStatus(a, 'approved')}
+                        >
+                          Setujui
+                        </button>
+                      )}
+                      {a.approval_status !== 'rejected' && (
+                        <button
+                          type="button"
+                          className="btn btn-outline-danger"
+                          onClick={() => handleAccountStatus(a, 'rejected')}
+                        >
+                          {a.approval_status === 'approved' ? 'Cabut Akses' : 'Tolak'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
             </section>
           )}
 

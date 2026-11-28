@@ -39,6 +39,12 @@ const HAS_CLOUDINARY = Boolean(
     process.env.CLOUDINARY_API_SECRET
 );
 
+if (!HAS_CLOUDINARY && process.env.NODE_ENV === 'production') {
+  console.warn(
+    'PERINGATAN: Cloudinary belum diset. Foto disimpan di disk server dan akan hilang saat server restart.'
+  );
+}
+
 if (HAS_CLOUDINARY) {
   cloudinary.config({
     cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -61,7 +67,8 @@ app.use(
 app.use(express.json());
 app.use(cookieParser());
 
-const UPLOAD_DIR = process.env.VERCEL ? '/tmp/uploads' : '/app/uploads';
+const UPLOAD_DIR =
+  process.env.UPLOAD_DIR || (process.env.VERCEL ? '/tmp/uploads' : path.resolve('uploads'));
 if (!HAS_CLOUDINARY && !fs.existsSync(UPLOAD_DIR)) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 }
@@ -166,11 +173,17 @@ async function requireAuth(req, res, next) {
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
     const [[user]] = await pool.query(
-      'SELECT id, google_sub, name, email, role, position, avatar_url, is_active FROM users WHERE id = ?',
+      `SELECT id, google_sub, name, email, role, position, avatar_url, is_active, approval_status
+       FROM users WHERE id = ?`,
       [decoded.uid]
     );
 
-    if (!user || !user.is_active || user.google_sub !== decoded.sub) {
+    if (
+      !user ||
+      !user.is_active ||
+      user.google_sub !== decoded.sub ||
+      (user.role !== 'owner' && user.approval_status !== 'approved')
+    ) {
       clearSessionCookie(res);
       return res.status(401).json({ error: 'Akun tidak valid atau nonaktif.' });
     }
@@ -217,35 +230,81 @@ app.get('/api/health', async (_req, res) => {
 
 // ==================== AUTH ROUTES (GOOGLE OAUTH) ====================
 
+function checkGoogleConfig(res) {
+  if (!GOOGLE_CLIENT_ID || GOOGLE_CLIENT_ID.includes('GANTI_DENGAN')) {
+    res.status(500).json({ error: 'GOOGLE_CLIENT_ID belum dikonfigurasi' });
+    return false;
+  }
+  if (!OWNER_EMAIL || OWNER_EMAIL.includes('ganti.dengan')) {
+    res.status(500).json({ error: 'OWNER_EMAIL belum dikonfigurasi' });
+    return false;
+  }
+  return true;
+}
+
+// Verifikasi ID token Google. Return null kalau tidak valid.
+async function verifyGoogleCredential(credential) {
+  const ticket = await googleClient.verifyIdToken({
+    idToken: credential,
+    audience: GOOGLE_CLIENT_ID,
+  });
+  const payload = ticket.getPayload();
+  if (!payload || !payload.sub || !payload.email || !payload.email_verified) {
+    return null;
+  }
+  const email = payload.email.trim().toLowerCase();
+  return {
+    googleSub: payload.sub,
+    email,
+    googleName: (payload.name || email.split('@')[0]).trim(),
+    avatarUrl: payload.picture || null,
+  };
+}
+
+const USER_COLUMNS =
+  'id, google_sub, name, email, role, position, avatar_url, is_active, approval_status';
+
+function publicUser(user) {
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    position: user.position,
+    avatar_url: user.avatar_url,
+    is_active: user.is_active,
+  };
+}
+
+// Nama karyawan: 3-100 karakter, huruf/spasi/titik/apostrof/strip saja.
+function normalizeEmployeeName(raw) {
+  const name = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (name.length < 3 || name.length > 100) return null;
+  if (!/^[\p{L} .'-]+$/u.test(name)) return null;
+  return name;
+}
+
 app.post('/api/auth/google', async (req, res) => {
   const { credential } = req.body;
   if (!credential) {
     return res.status(400).json({ error: 'Token Google tidak ditemukan.' });
   }
-  if (!GOOGLE_CLIENT_ID || GOOGLE_CLIENT_ID.includes('GANTI_DENGAN')) {
-    return res.status(500).json({ error: 'GOOGLE_CLIENT_ID belum dikonfigurasi' });
+  if (!checkGoogleConfig(res)) return;
+
+  let google;
+  try {
+    google = await verifyGoogleCredential(credential);
+  } catch (err) {
+    console.error('Google auth error:', err.message);
   }
-  if (!OWNER_EMAIL || OWNER_EMAIL.includes('ganti.dengan')) {
-    return res.status(500).json({ error: 'OWNER_EMAIL belum dikonfigurasi' });
+  if (!google) {
+    return res.status(401).json({ error: 'Verifikasi login Google gagal.' });
   }
+
+  const { googleSub, email, googleName, avatarUrl } = google;
+  const isDesignatedOwner = email === OWNER_EMAIL;
 
   try {
-    const ticket = await googleClient.verifyIdToken({
-      idToken: credential,
-      audience: GOOGLE_CLIENT_ID,
-    });
-    const payload = ticket.getPayload();
-
-    if (!payload || !payload.sub || !payload.email || !payload.email_verified) {
-      return res.status(401).json({ error: 'Akun Google tidak terverifikasi.' });
-    }
-
-    const googleSub = payload.sub;
-    const email = payload.email.trim().toLowerCase();
-    const displayName = (payload.name || email.split('@')[0]).trim();
-    const avatarUrl = payload.picture || null;
-    const isDesignatedOwner = email === OWNER_EMAIL;
-
     const conn = await pool.getConnection();
     let user = null;
 
@@ -253,46 +312,47 @@ app.post('/api/auth/google', async (req, res) => {
       await conn.beginTransaction();
 
       const [[bySub]] = await conn.query(
-        'SELECT id, google_sub, name, email, role, position, avatar_url, is_active FROM users WHERE google_sub = ? FOR UPDATE',
+        `SELECT ${USER_COLUMNS} FROM users WHERE google_sub = ? FOR UPDATE`,
         [googleSub]
       );
 
       if (bySub) {
-        // Role tidak pernah di-UPDATE (1 akun = 1 role permanen)
-        await conn.query(
-          'UPDATE users SET name = ?, email = ?, avatar_url = ? WHERE id = ?',
-          [displayName, email, avatarUrl, bySub.id]
-        );
-        user = { ...bySub, name: displayName, email, avatar_url: avatarUrl };
+        // Nama & role tidak pernah diubah dari Google: nama ditentukan saat daftar.
+        await conn.query('UPDATE users SET email = ?, avatar_url = ? WHERE id = ?', [
+          email,
+          avatarUrl,
+          bySub.id,
+        ]);
+        user = { ...bySub, email, avatar_url: avatarUrl };
       } else {
         const [[byEmail]] = await conn.query(
-          'SELECT id, google_sub, name, email, role, position, avatar_url, is_active FROM users WHERE email = ? FOR UPDATE',
+          `SELECT ${USER_COLUMNS} FROM users WHERE email = ? FOR UPDATE`,
           [email]
         );
 
         if (byEmail) {
-          await conn.query(
-            'UPDATE users SET google_sub = ?, name = ?, avatar_url = ? WHERE id = ?',
-            [googleSub, displayName, avatarUrl, byEmail.id]
-          );
-          user = { ...byEmail, google_sub: googleSub, name: displayName, avatar_url: avatarUrl };
-        } else {
-          const assignedRole = isDesignatedOwner ? 'owner' : 'karyawan';
-          const assignedPosition = isDesignatedOwner ? 'Owner / Admin' : 'Karyawan Produksi';
+          await conn.query('UPDATE users SET google_sub = ?, avatar_url = ? WHERE id = ?', [
+            googleSub,
+            avatarUrl,
+            byEmail.id,
+          ]);
+          user = { ...byEmail, google_sub: googleSub, avatar_url: avatarUrl };
+        } else if (isDesignatedOwner) {
           const [ins] = await conn.query(
-            `INSERT INTO users (google_sub, name, email, role, position, avatar_url, is_active)
-             VALUES (?, ?, ?, ?, ?, ?, 1)`,
-            [googleSub, displayName, email, assignedRole, assignedPosition, avatarUrl]
+            `INSERT INTO users (google_sub, name, email, role, position, avatar_url, is_active, approval_status)
+             VALUES (?, ?, ?, 'owner', 'Owner / Admin', ?, 1, 'approved')`,
+            [googleSub, googleName, email, avatarUrl]
           );
           user = {
             id: ins.insertId,
             google_sub: googleSub,
-            name: displayName,
+            name: googleName,
             email,
-            role: assignedRole,
-            position: assignedPosition,
+            role: 'owner',
+            position: 'Owner / Admin',
             avatar_url: avatarUrl,
             is_active: 1,
+            approval_status: 'approved',
           };
         }
       }
@@ -305,32 +365,105 @@ app.post('/api/auth/google', async (req, res) => {
       conn.release();
     }
 
-    if (!user.is_active) {
-      return res.status(403).json({ error: 'Akun Anda telah dinonaktifkan oleh Owner.' });
+    // Akun Google baru (bukan owner): wajib daftar dengan nama karyawan dulu.
+    if (!user) {
+      return res.json({ needs_registration: true, email, suggested_name: googleName });
     }
 
     if (user.role === 'owner' && user.email !== OWNER_EMAIL) {
       return res.status(403).json({ error: 'Akun Google ini tidak terdaftar sebagai Owner resmi.' });
     }
+    if (user.role !== 'owner' && user.approval_status === 'pending') {
+      return res.status(403).json({
+        account_status: 'pending',
+        error: `Akun atas nama "${user.name}" masih menunggu persetujuan Owner.`,
+      });
+    }
+    if (user.role !== 'owner' && user.approval_status === 'rejected') {
+      return res.status(403).json({
+        account_status: 'rejected',
+        error: 'Pendaftaran akun ini ditolak Owner. Hubungi Owner jika ini keliru.',
+      });
+    }
+    if (!user.is_active) {
+      return res.status(403).json({ error: 'Akun Anda telah dinonaktifkan oleh Owner.' });
+    }
 
     const token = createSessionToken(user);
     setSessionCookie(res, token);
+    res.json({ token, user: publicUser(user) });
+  } catch (err) {
+    console.error('Login error:', err.message);
+    res.status(500).json({ error: 'Login gagal karena kesalahan server.' });
+  }
+});
 
-    res.json({
-      token,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        position: user.position,
-        avatar_url: user.avatar_url,
-        is_active: user.is_active,
-      },
+app.post('/api/auth/register', async (req, res) => {
+  const { credential, name } = req.body;
+  if (!credential) {
+    return res.status(400).json({ error: 'Token Google tidak ditemukan. Login ulang dengan Google.' });
+  }
+  if (!checkGoogleConfig(res)) return;
+
+  const employeeName = normalizeEmployeeName(name);
+  if (!employeeName) {
+    return res.status(400).json({
+      error: 'Nama karyawan wajib diisi (3-100 huruf, tanpa angka atau simbol).',
+    });
+  }
+
+  let google;
+  try {
+    google = await verifyGoogleCredential(credential);
+  } catch (err) {
+    console.error('Google register error:', err.message);
+  }
+  if (!google) {
+    return res.status(401).json({ error: 'Sesi Google kedaluwarsa. Login ulang dengan Google.' });
+  }
+
+  const { googleSub, email, avatarUrl } = google;
+  if (email === OWNER_EMAIL) {
+    return res.status(400).json({ error: 'Akun Owner tidak perlu mendaftar. Silakan login.' });
+  }
+
+  try {
+    const [[existing]] = await pool.query(
+      'SELECT id FROM users WHERE google_sub = ? OR email = ?',
+      [googleSub, email]
+    );
+    if (existing) {
+      return res.status(409).json({ error: 'Akun Google ini sudah terdaftar. Silakan login.' });
+    }
+
+    // 1 nama = 1 orang: tolak nama yang sudah dipakai akun lain (kecuali yang ditolak).
+    const [[sameName]] = await pool.query(
+      `SELECT id FROM users
+       WHERE LOWER(name) = LOWER(?) AND approval_status <> 'rejected'`,
+      [employeeName]
+    );
+    if (sameName) {
+      return res.status(409).json({
+        error: `Nama "${employeeName}" sudah terdaftar. Tambahkan nama belakang atau hubungi Owner.`,
+      });
+    }
+
+    await pool.query(
+      `INSERT INTO users (google_sub, name, email, role, position, avatar_url, is_active, approval_status)
+       VALUES (?, ?, ?, 'karyawan', 'Karyawan Produksi', ?, 1, 'pending')`,
+      [googleSub, employeeName, email, avatarUrl]
+    );
+
+    res.status(201).json({
+      account_status: 'pending',
+      message: `Pendaftaran atas nama "${employeeName}" terkirim. Tunggu persetujuan Owner, lalu login lagi.`,
     });
   } catch (err) {
-    console.error('Google auth error:', err.message);
-    res.status(401).json({ error: 'Verifikasi login Google gagal.' });
+    if (err.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({ error: 'Akun Google ini sudah terdaftar. Silakan login.' });
+    }
+    console.error('Register error:', err.message);
+    res.status(500).json({ error: 'Pendaftaran gagal karena kesalahan server.' });
   }
 });
 
@@ -574,7 +707,8 @@ app.get('/api/owner/dashboard', requireAuth, requireRole('owner'), async (req, r
 
   try {
     const [[empRow]] = await pool.query(
-      `SELECT COUNT(*) AS active_employees FROM users WHERE role = 'karyawan' AND is_active = 1`
+      `SELECT COUNT(*) AS active_employees FROM users
+       WHERE role = 'karyawan' AND is_active = 1 AND approval_status = 'approved'`
     );
 
     const [[kpi]] = await pool.query(
@@ -600,7 +734,7 @@ app.get('/api/owner/dashboard', requireAuth, requireRole('owner'), async (req, r
       LEFT JOIN work_submissions ws
         ON ws.user_id = u.id
         AND DATE(ws.submitted_at) BETWEEN ? AND ?
-      WHERE u.role = 'karyawan' AND u.is_active = 1
+      WHERE u.role = 'karyawan' AND u.is_active = 1 AND u.approval_status = 'approved'
       GROUP BY u.id, u.name
       HAVING total_wage > 0
       ORDER BY u.id ASC`,
@@ -611,6 +745,55 @@ app.get('/api/owner/dashboard', requireAuth, requireRole('owner'), async (req, r
       period: { start, end },
       summary: { active_employees: empRow.active_employees, ...kpi },
       productivity,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- Persetujuan akun karyawan ----------
+
+const ACCOUNT_STATUSES = ['pending', 'approved', 'rejected'];
+
+app.get('/api/owner/accounts', requireAuth, requireRole('owner'), async (req, res) => {
+  const status = ACCOUNT_STATUSES.includes(req.query.status) ? req.query.status : 'pending';
+  try {
+    const [rows] = await pool.query(
+      `SELECT id, name, email, avatar_url, approval_status, created_at
+       FROM users
+       WHERE role = 'karyawan' AND approval_status = ?
+       ORDER BY created_at DESC, id DESC`,
+      [status]
+    );
+    const [[counts]] = await pool.query(
+      `SELECT
+        COALESCE(SUM(approval_status = 'pending'), 0) AS pending,
+        COALESCE(SUM(approval_status = 'approved'), 0) AS approved,
+        COALESCE(SUM(approval_status = 'rejected'), 0) AS rejected
+      FROM users WHERE role = 'karyawan'`
+    );
+    res.json({ items: rows, counts });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/owner/accounts/:id/status', requireAuth, requireRole('owner'), async (req, res) => {
+  const { status } = req.body;
+  if (!['approved', 'rejected'].includes(status)) {
+    return res.status(400).json({ error: 'Status akun tidak valid' });
+  }
+  try {
+    const [result] = await pool.query(
+      `UPDATE users SET approval_status = ?
+       WHERE id = ? AND role = 'karyawan'`,
+      [status, Number(req.params.id)]
+    );
+    if (!result.affectedRows) {
+      return res.status(404).json({ error: 'Akun karyawan tidak ditemukan' });
+    }
+    res.json({
+      message: status === 'approved' ? 'Akun karyawan disetujui' : 'Akses akun karyawan ditolak',
     });
   } catch (err) {
     res.status(500).json({ error: err.message });

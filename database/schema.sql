@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS users (
   position VARCHAR(100) NOT NULL DEFAULT 'Karyawan Produksi',
   avatar_url VARCHAR(255) NULL,
   is_active TINYINT(1) NOT NULL DEFAULT 1,
+  approval_status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
