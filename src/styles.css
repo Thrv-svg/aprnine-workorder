@@ -122,16 +122,10 @@ textarea {
 }
 
 .brand-logo {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  background: #fff;
-  color: var(--red);
-  display: grid;
-  place-items: center;
-  font-weight: 800;
-  font-size: 1.35rem;
+  display: block;
   flex-shrink: 0;
+  border-radius: 22%;
+  overflow: hidden;
 }
 
 .brand-text {
@@ -155,9 +149,23 @@ textarea {
   color: var(--ink);
 }
 
-.brand-dark .brand-logo {
-  background: var(--navy);
-  color: #fff;
+/* Di latar merah/navy, beri garis tipis supaya kotak merah logo tetap terlihat batasnya. */
+.sidebar .brand-logo,
+.topbar .brand-logo,
+.login-hero .brand-logo {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 6px 16px rgba(0, 0, 0, 0.25);
+}
+
+.login-hero .brand {
+  gap: 20px;
+}
+
+.login-hero .brand-text strong {
+  font-size: 1.6rem;
+}
+
+.login-hero .brand-text small {
+  font-size: 0.9rem;
 }
 
 /* ---------- Shell ---------- */
@@ -1925,12 +1933,6 @@ select.input {
     align-items: center;
     justify-content: space-between;
     background: var(--navy);
-  }
-
-  .topbar .brand-logo {
-    width: 38px;
-    height: 38px;
-    font-size: 1.15rem;
   }
 
   .topbar-user {

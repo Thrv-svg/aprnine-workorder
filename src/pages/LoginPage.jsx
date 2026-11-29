@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import Brand from '../components/Brand';
 import GoogleLoginButton from '../components/GoogleLoginButton';
 import { Notice } from '../components/ui';
 import { api, tokenStore } from '../lib/api';
@@ -56,13 +57,7 @@ export default function LoginPage({ onLoggedIn, notice }) {
   return (
     <div className="login-page">
       <section className="login-hero">
-        <div className="brand">
-          <span className="brand-logo">A</span>
-          <span className="brand-text">
-            <strong>APR NINE</strong>
-            <small>WORK SYSTEM</small>
-          </span>
-        </div>
+        <Brand size={120} />
         <div className="login-hero-text">
           <h2>Catat pekerjaan bordir, pantau gaji mingguan.</h2>
           <ol>
@@ -76,12 +71,8 @@ export default function LoginPage({ onLoggedIn, notice }) {
 
       <section className="login-panel">
         <div className="login-card">
-          <div className="brand brand-dark login-card-brand">
-            <span className="brand-logo">A</span>
-            <span className="brand-text">
-              <strong>APR NINE</strong>
-              <small>WORK SYSTEM</small>
-            </span>
+          <div className="login-card-brand">
+            <Brand size={72} dark />
           </div>
           <h1>{registration ? 'Daftar sebagai karyawan' : 'Masuk'}</h1>
           <p className="muted">

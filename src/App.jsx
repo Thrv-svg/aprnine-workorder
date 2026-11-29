@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './styles.css';
+import Brand from './components/Brand';
 import FeedbackProvider from './components/FeedbackProvider';
 import { Spinner } from './components/ui';
 import LoginPage from './pages/LoginPage';
@@ -95,13 +96,7 @@ function Root() {
   if (status !== 'ready') {
     return (
       <div className="splash">
-        <div className="brand brand-dark">
-          <span className="brand-logo">A</span>
-          <span className="brand-text">
-            <strong>APR NINE</strong>
-            <small>WORK SYSTEM</small>
-          </span>
-        </div>
+        <Brand size={88} dark />
         {status === 'loading' ? (
           <Spinner label="Memeriksa sesi login..." />
         ) : (

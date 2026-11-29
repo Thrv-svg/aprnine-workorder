@@ -15,7 +15,11 @@ export const ALLOWED_ORIGINS = splitList(
 );
 
 export const GOOGLE_CLIENT_ID = (process.env.GOOGLE_CLIENT_ID || '').trim();
-export const OWNER_EMAIL = (process.env.OWNER_EMAIL || '').trim().toLowerCase();
+// Email Google admin/owner. Boleh lebih dari satu, pisahkan dengan koma.
+export const OWNER_EMAILS = splitList(process.env.OWNER_EMAIL)
+  .map((email) => email.toLowerCase())
+  .filter((email) => !email.includes('example.com') && !email.includes('ganti.dengan'));
+export const isOwnerEmail = (email) => OWNER_EMAILS.includes(String(email || '').trim().toLowerCase());
 export const JWT_SECRET = process.env.JWT_SECRET;
 
 if (!JWT_SECRET) {

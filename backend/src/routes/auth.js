@@ -1,6 +1,6 @@
 import express from 'express';
 import { pool, withTransaction } from '../db.js';
-import { OWNER_EMAIL } from '../config.js';
+import { isOwnerEmail } from '../config.js';
 import {
   USER_COLUMNS,
   assertGoogleConfigured,
@@ -23,50 +23,42 @@ async function requireGoogle(credential, expiredMessage) {
   return google;
 }
 
-// Cari akun dari Google; buat akun owner kalau email-nya OWNER_EMAIL. Null = belum terdaftar.
-async function findOrLinkUser({ googleSub, email, googleName, avatarUrl }) {
+const OWNER_FIELDS = { role: 'owner', position: 'Owner / Admin', is_active: 1, approval_status: 'approved' };
+
+// Cari akun dari Google. Email di OWNER_EMAIL otomatis jadi owner (dibuat baru atau dinaikkan
+// dari akun karyawan). Null = akun belum terdaftar dan harus daftar sebagai karyawan.
+export async function findOrLinkUser({ googleSub, email, googleName, avatarUrl }) {
+  const ownerEmail = isOwnerEmail(email);
   return withTransaction(async (conn) => {
     const [[bySub]] = await conn.query(
       `SELECT ${USER_COLUMNS} FROM users WHERE google_sub = ? FOR UPDATE`,
       [googleSub]
     );
-    if (bySub) {
-      // Nama & peran tidak pernah diambil dari Google: nama ditentukan saat daftar.
-      await conn.query('UPDATE users SET email = ?, avatar_url = ? WHERE id = ?', [email, avatarUrl, bySub.id]);
-      return { ...bySub, email, avatar_url: avatarUrl };
+    const [[byEmail]] = bySub
+      ? [[null]]
+      : await conn.query(`SELECT ${USER_COLUMNS} FROM users WHERE email = ? FOR UPDATE`, [email]);
+    const existing = bySub || byEmail;
+
+    if (existing) {
+      // Nama tidak pernah diambil dari Google: nama ditentukan saat daftar.
+      const promote = ownerEmail && existing.role !== 'owner';
+      await conn.query(
+        `UPDATE users SET google_sub = ?, email = ?, avatar_url = ?
+         ${promote ? ", role = 'owner', position = 'Owner / Admin', is_active = 1, approval_status = 'approved'" : ''}
+         WHERE id = ?`,
+        [googleSub, email, avatarUrl, existing.id]
+      );
+      return { ...existing, google_sub: googleSub, email, avatar_url: avatarUrl, ...(promote ? OWNER_FIELDS : {}) };
     }
 
-    const [[byEmail]] = await conn.query(
-      `SELECT ${USER_COLUMNS} FROM users WHERE email = ? FOR UPDATE`,
-      [email]
-    );
-    if (byEmail) {
-      await conn.query('UPDATE users SET google_sub = ?, avatar_url = ? WHERE id = ?', [
-        googleSub,
-        avatarUrl,
-        byEmail.id,
-      ]);
-      return { ...byEmail, google_sub: googleSub, avatar_url: avatarUrl };
-    }
+    if (!ownerEmail) return null;
 
-    if (email !== OWNER_EMAIL) return null;
-
-    const owner = {
-      google_sub: googleSub,
-      name: googleName,
-      email,
-      role: 'owner',
-      position: 'Owner / Admin',
-      avatar_url: avatarUrl,
-      is_active: 1,
-      approval_status: 'approved',
-    };
     const [ins] = await conn.query(
       `INSERT INTO users (google_sub, name, email, role, position, avatar_url, is_active, approval_status)
        VALUES (?, ?, ?, 'owner', 'Owner / Admin', ?, 1, 'approved')`,
       [googleSub, googleName, email, avatarUrl]
     );
-    return { id: ins.insertId, ...owner };
+    return { id: ins.insertId, google_sub: googleSub, name: googleName, email, avatar_url: avatarUrl, ...OWNER_FIELDS };
   });
 }
 
@@ -79,7 +71,7 @@ router.post(
     if (!user) {
       return res.json({ needs_registration: true, email: google.email, suggested_name: google.googleName });
     }
-    if (user.role === 'owner' && user.email !== OWNER_EMAIL) {
+    if (user.role === 'owner' && !isOwnerEmail(user.email)) {
       throw new HttpError(403, 'Akun Google ini tidak terdaftar sebagai Owner resmi.');
     }
     if (user.role !== 'owner' && user.approval_status === 'pending') {
@@ -112,7 +104,7 @@ router.post(
       req.body.credential,
       'Sesi Google kedaluwarsa. Login ulang dengan Google.'
     );
-    if (email === OWNER_EMAIL) throw badRequest('Akun Owner tidak perlu mendaftar. Silakan login.');
+    if (isOwnerEmail(email)) throw badRequest('Akun Owner tidak perlu mendaftar. Silakan login.');
 
     const [[existing]] = await pool.query('SELECT id FROM users WHERE google_sub = ? OR email = ?', [
       googleSub,

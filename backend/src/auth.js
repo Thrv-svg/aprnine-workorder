@@ -1,7 +1,7 @@
 import jwt from 'jsonwebtoken';
 import { OAuth2Client } from 'google-auth-library';
 import { pool } from './db.js';
-import { GOOGLE_CLIENT_ID, IS_PROD, JWT_SECRET, OWNER_EMAIL } from './config.js';
+import { GOOGLE_CLIENT_ID, IS_PROD, JWT_SECRET, OWNER_EMAILS, isOwnerEmail } from './config.js';
 import { HttpError } from './lib/http.js';
 
 const COOKIE_NAME = 'aprnine_session';
@@ -27,7 +27,7 @@ export function assertGoogleConfigured() {
   if (!GOOGLE_CLIENT_ID || GOOGLE_CLIENT_ID.includes('GANTI_DENGAN')) {
     throw new HttpError(500, 'GOOGLE_CLIENT_ID belum dikonfigurasi');
   }
-  if (!OWNER_EMAIL || OWNER_EMAIL.includes('ganti.dengan')) {
+  if (!OWNER_EMAILS.length) {
     throw new HttpError(500, 'OWNER_EMAIL belum dikonfigurasi');
   }
 }
@@ -101,7 +101,7 @@ export async function requireAuth(req, res, next) {
       !user.is_active ||
       user.google_sub !== decoded.sub ||
       (!isOwner && user.approval_status !== 'approved') ||
-      (isOwner && (user.email || '').toLowerCase() !== OWNER_EMAIL)
+      (isOwner && !isOwnerEmail(user.email))
     ) {
       endSession(res);
       return res.status(401).json({ error: 'Akun tidak valid, nonaktif, atau aksesnya dicabut.' });

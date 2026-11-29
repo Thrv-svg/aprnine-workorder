@@ -1,19 +1,8 @@
 // Kerangka halaman: sidebar (desktop) atau bar atas + menu bawah (HP).
 import { useState } from 'react';
+import Brand from './Brand';
 import Icon from './Icon';
 import { initial } from '../lib/format';
-
-function Brand() {
-  return (
-    <div className="brand">
-      <span className="brand-logo">A</span>
-      <span className="brand-text">
-        <strong>APR NINE</strong>
-        <small>WORK SYSTEM</small>
-      </span>
-    </div>
-  );
-}
 
 function Avatar({ user, size = 'md' }) {
   if (user.avatar_url) {
@@ -30,7 +19,7 @@ export default function AppShell({ user, roleLabel, items, activeKey, onLogout, 
   return (
     <div className="shell">
       <aside className="sidebar">
-        <Brand />
+        <Brand size={56} />
         <nav className="side-nav" aria-label="Menu utama">
           {items.map((item) => (
             <a
@@ -58,7 +47,7 @@ export default function AppShell({ user, roleLabel, items, activeKey, onLogout, 
       </aside>
 
       <header className="topbar">
-        <Brand />
+        <Brand variant="mark" size={40} />
         <button
           type="button"
           className="topbar-user"
