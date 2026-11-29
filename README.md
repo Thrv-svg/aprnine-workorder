@@ -1,16 +1,65 @@
-# React + Vite
+# APR NINE Work System
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Sistem input kerja bordir dan penggajian mingguan karyawan.
 
-Currently, two official plugins are available:
+- Frontend: React + Vite, di GitHub Pages
+- Backend: Express di Vercel (`backend/`)
+- Database: TiDB Cloud (MySQL)
+- Foto: Cloudinary
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Alur kerja (2 tahap)
 
-## React Compiler
+1. **Karyawan mengajukan** pekerjaan: konsumen, barang, target stitching, dan target pcs. Status: `diajukan`.
+2. **Owner memutuskan**:
+   - Setujui (bisa banyak sekaligus). Status jadi `dikerjakan`.
+   - Tolak dengan alasan wajib. Status jadi `ditolak`, lalu karyawan bisa **Ajukan ulang** dengan data lama terisi otomatis.
+3. **Karyawan mengirim hasil**: jumlah selesai, stitching aktual, foto, dan catatan. Status: `menunggu_verifikasi`.
+4. **Owner memverifikasi**:
+   - Verifikasi hasil. Status jadi `selesai` dan pekerjaan terkunci.
+   - Minta revisi dengan alasan. Status kembali `dikerjakan` dan karyawan mengirim ulang (foto lama boleh dipakai lagi).
+5. **Rekap mingguan** (Senin–Minggu, WIB): hanya pekerjaan `selesai` yang dihitung. Owner menekan **Tutup periode & buat penggajian**.
+6. **Pembayaran**: owner mencentang karyawan yang sudah dibayar, lalu menekan **Catat pembayaran**.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Rumus gaji:
 
-## Expanding the Oxlint configuration
+- Harga per barang = stitching × 15%
+- Total nilai = harga × pcs
+- Gaji karyawan = 25% dari total nilai
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+Saat diajukan, gaji masih berupa perkiraan dari target. Setelah hasil dikirim, gaji final dihitung dari angka aktual.
+
+Aturan periode: pekerjaan masuk rekap pada tanggal diverifikasi. Kalau periode minggu itu sudah ditutup, pekerjaan otomatis masuk periode berikutnya, sehingga gaji tidak hilang dan tidak terhitung dua kali.
+
+## Struktur kode
+
+```
+backend/
+  api/index.js        entry Vercel
+  server.js           server lokal
+  src/app.js          rakit Express: CORS, route, error handler
+  src/config.js       semua environment variable
+  src/db.js           pool MySQL (UTC) + withTransaction
+  src/auth.js         login Google, JWT, requireAuth/requireRole
+  src/storage.js      upload foto (Cloudinary / lokal)
+  src/jobs.js         query tabel jobs + aturan periode
+  src/lib/            dates (WIB/minggu), wage, validate, http
+  src/routes/         auth, employee (/api/me), owner (/api/owner), payroll
+database/
+  schema.sql          skema lengkap untuk database baru
+  migrations/         perubahan untuk database lama (jalankan berurutan)
+src/
+  App.jsx             cek sesi, pilih halaman karyawan/owner
+  lib/                api, router (hash), useApi, format, week, wage, jobs, export
+  components/         AppShell (sidebar + menu HP), Modal, dialog/toast, UI kecil
+  pages/employee/     Beranda, Ajukan, Input hasil, Riwayat, Pembayaran
+  pages/owner/        Dashboard, Verifikasi, Rekap, Pembayaran, Spreadsheet, Akun
+```
+
+## Menjalankan lokal
+
+Isi `.env` dari `.env.example`. Jalankan MySQL/MariaDB, lalu `database/schema.sql`. Setelah itu:
+
+```bash
+cd backend && npm install && DB_HOST=127.0.0.1 PORT=3001 node --env-file=../.env server.js
+npm install && npx vite --port 5174
+```

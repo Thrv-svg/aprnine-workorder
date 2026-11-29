@@ -1,3 +1,5 @@
+-- Skema lengkap untuk database baru. Database lama: jalankan file di folder migrations.
+-- Semua kolom DATETIME/TIMESTAMP berisi waktu UTC (backend memakai time_zone '+00:00').
 CREATE DATABASE IF NOT EXISTS db_workorder_aprnine;
 USE db_workorder_aprnine;
 
@@ -20,24 +22,45 @@ CREATE TABLE IF NOT EXISTS customers (
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE IF NOT EXISTS work_submissions (
+-- Satu baris = satu pekerjaan, dari pengajuan (langkah 1) sampai hasil diverifikasi (langkah 2).
+-- Alur status: diajukan -> dikerjakan -> menunggu_verifikasi -> selesai
+--              diajukan -> ditolak -> (ajukan ulang) diajukan
+--              menunggu_verifikasi -> (minta revisi) dikerjakan
+CREATE TABLE IF NOT EXISTS jobs (
   id INT AUTO_INCREMENT PRIMARY KEY,
   user_id INT NOT NULL,
   customer_id INT NOT NULL,
   item_name VARCHAR(150) NOT NULL,
-  stitch_per_item INT NOT NULL,
-  quantity_pcs INT NOT NULL,
+  target_stitch INT NOT NULL,
+  target_qty INT NOT NULL,
+  request_note VARCHAR(500) NULL,
+  actual_stitch INT NULL,
+  actual_qty INT NULL,
+  photo_url VARCHAR(500) NULL,
+  result_note VARCHAR(500) NULL,
+  -- Perkiraan (dari target) saat diajukan, final (dari hasil aktual) setelah hasil dikirim.
   price_per_item DECIMAL(12,2) NOT NULL,
   total_work_value DECIMAL(14,2) NOT NULL,
   employee_wage DECIMAL(14,2) NOT NULL,
-  photo_url VARCHAR(500) DEFAULT NULL,
-  status ENUM('Menunggu', 'Disetujui', 'Ditolak') NOT NULL DEFAULT 'Menunggu',
-  admin_note TEXT DEFAULT NULL,
-  submitted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  approved_at DATETIME NULL DEFAULT NULL,
+  status ENUM('diajukan', 'dikerjakan', 'menunggu_verifikasi', 'selesai', 'ditolak') NOT NULL DEFAULT 'diajukan',
+  owner_note VARCHAR(500) NULL,
+  reject_reason VARCHAR(500) NULL,
+  revision_note VARCHAR(500) NULL,
+  submitted_at DATETIME NOT NULL,
+  approved_at DATETIME NULL,
+  rejected_at DATETIME NULL,
+  result_at DATETIME NULL,
+  revision_at DATETIME NULL,
+  verified_at DATETIME NULL,
+  -- Tanggal masuk rekap gaji (WIB), diisi saat diverifikasi.
+  work_date DATE NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (user_id) REFERENCES users(id),
-  FOREIGN KEY (customer_id) REFERENCES customers(id)
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  KEY idx_jobs_user_status (user_id, status),
+  KEY idx_jobs_status (status),
+  KEY idx_jobs_work_date (work_date),
+  CONSTRAINT fk_jobs_user FOREIGN KEY (user_id) REFERENCES users(id),
+  CONSTRAINT fk_jobs_customer FOREIGN KEY (customer_id) REFERENCES customers(id)
 );
 
 CREATE TABLE IF NOT EXISTS payroll_periods (
@@ -63,8 +86,3 @@ CREATE TABLE IF NOT EXISTS payroll_payments (
   FOREIGN KEY (period_id) REFERENCES payroll_periods(id) ON DELETE CASCADE,
   FOREIGN KEY (user_id) REFERENCES users(id)
 );
-
-INSERT IGNORE INTO customers (name) VALUES
-  ('CV Maju Jaya'),
-  ('PT Sinar Abadi'),
-  ('CV Karya Mandiri');
