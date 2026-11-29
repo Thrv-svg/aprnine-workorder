@@ -1232,6 +1232,21 @@ select.input {
   overflow: hidden;
 }
 
+.photo-actions {
+  display: flex;
+  gap: 14px;
+}
+
+.photo-field-filled .photo-actions {
+  flex-direction: column;
+}
+
+.photo-field-filled .photo-actions .photo-tile {
+  height: 68px;
+  flex-direction: row;
+  gap: 10px;
+}
+
 .photo-tile-filled img {
   width: 100%;
   height: 100%;
@@ -2209,10 +2224,38 @@ select.input {
     font-size: 1.6rem;
   }
 
+  .photo-field {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+
   .photo-tile {
-    width: calc(50% - 7px);
+    width: 100%;
     height: auto;
     aspect-ratio: 1;
+  }
+
+  .photo-field:not(.photo-field-filled) .photo-actions {
+    grid-column: 1 / -1;
+  }
+
+  .photo-actions {
+    gap: 12px;
+  }
+
+  .photo-actions .photo-tile {
+    flex: 1;
+    aspect-ratio: auto;
+    min-height: 120px;
+  }
+
+  .photo-field-filled .photo-actions .photo-tile {
+    height: auto;
+    min-height: 0;
+    flex-direction: column;
+    gap: 6px;
+    text-align: center;
   }
 
   .photo-link {
@@ -2382,4 +2425,152 @@ select.input {
 .page-header + .notice,
 .notice + .form-layout {
   margin-bottom: 18px;
+}
+
+/* ---------- Kamera di dalam aplikasi ---------- */
+.camera {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  background: #05080f;
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+}
+
+.camera-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
+  font-weight: 700;
+}
+
+.camera-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.camera-stage video,
+.camera-stage > img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+}
+
+.camera-mirror {
+  transform: scaleX(-1);
+}
+
+.camera-panel {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  max-width: 420px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  text-align: center;
+  color: #dbe4f5;
+}
+
+.camera-panel h2 {
+  color: #fff;
+  font-size: 1.4rem;
+}
+
+.camera-panel .btn {
+  width: 100%;
+  max-width: 300px;
+}
+
+.camera-panel-icon {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  display: grid;
+  place-items: center;
+  color: #fff;
+}
+
+.camera-panel-icon-warn {
+  background: rgba(220, 47, 47, 0.25);
+  color: #ffb4b4;
+}
+
+.camera-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 24px calc(22px + env(safe-area-inset-bottom));
+}
+
+.camera-bar .btn {
+  flex: 1;
+  max-width: 220px;
+}
+
+.camera-icon-btn,
+.camera-text-btn,
+.camera-bar-spacer {
+  width: 64px;
+  height: 48px;
+  border: 0;
+  background: none;
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.camera-icon-btn {
+  width: 48px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.shutter {
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  border: 4px solid #fff;
+  background: transparent;
+  padding: 4px;
+  cursor: pointer;
+  position: relative;
+}
+
+.shutter::after {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.1s;
+}
+
+.shutter:active::after {
+  transform: scale(0.9);
+}
+
+.btn-ghost-light {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.spinner-light {
+  border-color: rgba(255, 255, 255, 0.25);
+  border-top-color: #fff;
 }
