@@ -34,7 +34,7 @@ async function transition(rawId, fromStatus, setSql, params) {
   return getJob(id);
 }
 
-// Angka untuk badge menu: pengajuan baru, hasil menunggu, akun menunggu.
+// Angka untuk badge menu: pengajuan baru, hasil menunggu, akun menunggu, gaji belum dibayar.
 router.get(
   '/summary',
   route(async (_req, res) => {
@@ -46,10 +46,16 @@ router.get(
     const [[accounts]] = await pool.query(
       `SELECT COUNT(*) AS pending FROM users WHERE role = 'karyawan' AND approval_status = 'pending'`
     );
+    const [[unpaid]] = await pool.query(
+      `SELECT COUNT(*) AS total, COALESCE(SUM(total_wage), 0) AS amount
+       FROM payroll_payments WHERE payment_status = 'Belum Dibayar'`
+    );
     res.json({
       requests: Number(jobs.requests),
       results: Number(jobs.results),
       pending_accounts: Number(accounts.pending),
+      unpaid_payments: Number(unpaid.total),
+      unpaid_amount: Number(unpaid.amount),
     });
   })
 );

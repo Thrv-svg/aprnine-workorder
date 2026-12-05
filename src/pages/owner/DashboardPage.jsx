@@ -70,6 +70,16 @@ export default function DashboardPage({ user, weekStart, onWeekChange, counts })
             button="Verifikasi"
             tone="navy"
           />
+          {counts.unpaid_payments > 0 && (
+            <ActionCard
+              count={counts.unpaid_payments}
+              title="gaji belum dibayar"
+              subtitle={`Total ${formatRupiah(counts.unpaid_amount)}`}
+              href="#/pembayaran"
+              button="Bayar"
+              tone="primary"
+            />
+          )}
           {counts.pending_accounts > 0 && (
             <ActionCard
               count={counts.pending_accounts}

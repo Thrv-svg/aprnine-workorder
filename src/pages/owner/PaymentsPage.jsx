@@ -7,7 +7,7 @@ import { useApi, useRefresh } from '../../lib/useApi';
 
 const TABS = [
   ['Belum Dibayar', 'Belum dibayar'],
-  ['Sudah Dibayar', 'Sudah dibayar'],
+  ['Sudah Dibayar', 'Riwayat pembayaran'],
 ];
 
 export default function PaymentsPage() {
