@@ -55,18 +55,10 @@ export default function DashboardPage({ user, weekStart, onWeekChange, counts })
 
         <div className="action-grid">
           <ActionCard
-            count={counts.requests || 0}
-            title="pengajuan baru"
-            subtitle="Menunggu persetujuan"
-            href="#/verifikasi/pengajuan"
-            button="Tinjau"
-            tone="primary"
-          />
-          <ActionCard
             count={counts.results || 0}
-            title="hasil pekerjaan"
+            title="pekerjaan baru"
             subtitle="Menunggu verifikasi"
-            href="#/verifikasi/hasil"
+            href="#/verifikasi/menunggu"
             button="Verifikasi"
             tone="navy"
           />

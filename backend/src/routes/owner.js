@@ -34,14 +34,12 @@ async function transition(rawId, fromStatus, setSql, params) {
   return getJob(id);
 }
 
-// Angka untuk badge menu: pengajuan baru, hasil menunggu, akun menunggu, gaji belum dibayar.
+// Angka untuk badge menu: hasil menunggu verifikasi, akun menunggu, gaji belum dibayar.
 router.get(
   '/summary',
   route(async (_req, res) => {
     const [[jobs]] = await pool.query(
-      `SELECT COALESCE(SUM(status = 'diajukan'), 0) AS requests,
-              COALESCE(SUM(status = 'menunggu_verifikasi'), 0) AS results
-       FROM jobs`
+      `SELECT COALESCE(SUM(status = 'menunggu_verifikasi'), 0) AS results FROM jobs`
     );
     const [[accounts]] = await pool.query(
       `SELECT COUNT(*) AS pending FROM users WHERE role = 'karyawan' AND approval_status = 'pending'`
@@ -51,7 +49,6 @@ router.get(
        FROM payroll_payments WHERE payment_status = 'Belum Dibayar'`
     );
     res.json({
-      requests: Number(jobs.requests),
       results: Number(jobs.results),
       pending_accounts: Number(accounts.pending),
       unpaid_payments: Number(unpaid.total),
@@ -121,66 +118,40 @@ router.get(
   })
 );
 
-// ACC pengajuan (bisa banyak sekaligus).
+// Verifikasi -> Selesai (bisa banyak sekaligus). Masuk rekap minggu ini, atau minggu berikutnya
+// kalau periode minggu ini sudah ditutup.
 router.post(
-  '/jobs/approve',
+  '/jobs/verify',
   route(async (req, res) => {
-    const ids = requireIdList(req.body.ids, 'pengajuan');
-    const note = readNote(req.body);
-    const [result] = await pool.query(
-      `UPDATE jobs SET status = 'dikerjakan', approved_at = NOW(), owner_note = ?
-       WHERE id IN (${placeholders(ids)}) AND status = 'diajukan'`,
-      [note, ...ids]
-    );
-    if (!result.affectedRows) throw conflict('Pengajuan yang dipilih sudah diproses sebelumnya.');
-    const skipped = ids.length - result.affectedRows;
-    res.json({
-      message:
-        `${result.affectedRows} pengajuan disetujui` +
-        (skipped ? ` (${skipped} sudah diproses sebelumnya)` : ''),
-    });
-  })
-);
-
-router.post(
-  '/jobs/:id/reject',
-  route(async (req, res) => {
-    const reason = readReason(req.body);
-    const job = await transition(
-      req.params.id,
-      'diajukan',
-      `status = 'ditolak', reject_reason = ?, rejected_at = NOW()`,
-      [reason]
-    );
-    res.json({ message: 'Pengajuan ditolak. Alasan terlihat oleh karyawan.', job });
-  })
-);
-
-// Verifikasi hasil -> Selesai. Masuk rekap minggu ini, atau minggu berikutnya kalau sudah ditutup.
-router.post(
-  '/jobs/:id/verify',
-  route(async (req, res) => {
-    const id = requireId(req.params.id);
+    const ids = requireIdList(req.body.ids, 'pekerjaan');
     const note = readNote(req.body) || 'Sesuai, diterima.';
     const today = todayWIB();
 
-    const workDate = await withTransaction(async (conn) => {
-      const [[job]] = await conn.query('SELECT status FROM jobs WHERE id = ? FOR UPDATE', [id]);
-      if (!job) throw notFound('Pekerjaan tidak ditemukan');
-      if (job.status !== 'menunggu_verifikasi') {
-        throw conflict(`Pekerjaan ini sudah berstatus "${STATUS_LABELS[job.status]}". Muat ulang halaman.`);
-      }
-      const date = await resolveWorkDate(conn, today);
-      await conn.query(
-        `UPDATE jobs SET status = 'selesai', verified_at = NOW(), work_date = ?, owner_note = ? WHERE id = ?`,
-        [date, note, id]
+    const { verified, workDate } = await withTransaction(async (conn) => {
+      const [rows] = await conn.query(
+        `SELECT id FROM jobs WHERE id IN (${placeholders(ids)}) AND status = 'menunggu_verifikasi' FOR UPDATE`,
+        ids
       );
-      return date;
+      if (!rows.length) throw conflict('Pekerjaan yang dipilih sudah diproses sebelumnya. Muat ulang halaman.');
+      const date = await resolveWorkDate(conn, today);
+      const found = rows.map((r) => r.id);
+      await conn.query(
+        `UPDATE jobs SET status = 'selesai', verified_at = NOW(), work_date = ?, owner_note = ?
+         WHERE id IN (${placeholders(found)})`,
+        [date, note, ...found]
+      );
+      return { verified: found.length, workDate: date };
     });
 
+    const skipped = ids.length - verified;
     const movedNote =
       workDate === today ? '' : ' Periode minggu ini sudah ditutup, jadi masuk rekap periode berikutnya.';
-    res.json({ message: `Hasil diverifikasi dan masuk rekap gaji.${movedNote}`, job: await getJob(id) });
+    res.json({
+      message:
+        `${verified} pekerjaan diverifikasi dan masuk rekap gaji.` +
+        (skipped ? ` ${skipped} sudah diproses sebelumnya.` : '') +
+        movedNote,
+    });
   })
 );
 

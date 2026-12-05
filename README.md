@@ -7,26 +7,21 @@ Sistem input kerja bordir dan penggajian mingguan karyawan.
 - Database: TiDB Cloud (MySQL)
 - Foto: Cloudinary
 
-## Alur kerja (2 tahap)
+## Alur kerja
 
-1. **Karyawan mengajukan** pekerjaan: konsumen, barang, target stitching, dan target pcs. Status: `diajukan`.
-2. **Owner memutuskan**:
-   - Setujui (bisa banyak sekaligus). Status jadi `dikerjakan`.
-   - Tolak dengan alasan wajib. Status jadi `ditolak`, lalu karyawan bisa **Ajukan ulang** dengan data lama terisi otomatis.
-3. **Karyawan mengirim hasil**: jumlah selesai, stitching aktual, foto, dan catatan. Status: `menunggu_verifikasi`.
-4. **Owner memverifikasi**:
-   - Verifikasi hasil. Status jadi `selesai` dan pekerjaan terkunci.
-   - Minta revisi dengan alasan. Status kembali `dikerjakan` dan karyawan mengirim ulang (foto lama boleh dipakai lagi).
-5. **Rekap mingguan** (Senin–Minggu, WIB): hanya pekerjaan `selesai` yang dihitung. Owner menekan **Tutup periode & buat penggajian**.
-6. **Pembayaran**: owner mencentang karyawan yang sudah dibayar, lalu menekan **Catat pembayaran**.
+1. **Karyawan menginput pekerjaan** yang sudah selesai: konsumen, barang, stitching, pcs, foto (kamera/galeri), dan catatan. Status: `menunggu_verifikasi`. Selama belum dicek, karyawan masih bisa mengedit atau membatalkan.
+2. **Owner mengecek** foto dan barang fisiknya, lalu:
+   - **Verifikasi** (bisa banyak sekaligus). Status jadi `selesai`, pekerjaan terkunci, dan gaji masuk rekap.
+   - **Minta revisi** dengan alasan. Status jadi `dikerjakan` (tampil "Perlu revisi"), karyawan memperbaiki lalu mengirim ulang.
+3. **Rekap mingguan** (Senin–Minggu, WIB): hanya pekerjaan `selesai` yang dihitung. Owner menekan **Tutup periode & buat penggajian**.
+4. **Pembayaran**: owner mencentang karyawan yang sudah dibayar, lalu menekan **Catat pembayaran**.
+5. **Arsip**: menu Spreadsheet bisa mengekspor Excel/CSV dan mengunduh semua foto sebagai ZIP, misalnya sebelum database dibersihkan.
 
 Rumus gaji:
 
 - Harga per barang = stitching × 15%
 - Total nilai = harga × pcs
 - Gaji karyawan = 25% dari total nilai
-
-Saat diajukan, gaji masih berupa perkiraan dari target. Setelah hasil dikirim, gaji final dihitung dari angka aktual.
 
 Aturan periode: pekerjaan masuk rekap pada tanggal diverifikasi. Kalau periode minggu itu sudah ditutup, pekerjaan otomatis masuk periode berikutnya, sehingga gaji tidak hilang dan tidak terhitung dua kali.
 
@@ -51,7 +46,7 @@ src/
   App.jsx             cek sesi, pilih halaman karyawan/owner
   lib/                api, router (hash), useApi, format, week, wage, jobs, export
   components/         AppShell (sidebar + menu HP), Modal, dialog/toast, UI kecil
-  pages/employee/     Beranda, Ajukan, Input hasil, Riwayat, Pembayaran
+  pages/employee/     Beranda, Input pekerjaan, Riwayat, Pembayaran
   pages/owner/        Dashboard, Verifikasi, Rekap, Pembayaran, Spreadsheet, Akun
 ```
 

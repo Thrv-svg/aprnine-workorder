@@ -35,8 +35,8 @@ export function JobThumb({ job, size = 'md' }) {
 
 export function JobStepper({ job, compact = false }) {
   const current = job ? jobStep(job) : 1;
-  const rejected = job?.status === 'ditolak';
-  const steps = ['Diajukan', rejected ? 'Ditolak' : 'Disetujui', 'Hasil dikirim', 'Selesai'];
+  const rejected = job?.status === 'dikerjakan' || job?.status === 'ditolak';
+  const steps = ['Dikirim', rejected ? 'Perlu revisi' : 'Dicek owner', 'Selesai'];
   return (
     <ol className={`stepper ${compact ? 'stepper-compact' : ''}`}>
       {steps.map((label, i) => {

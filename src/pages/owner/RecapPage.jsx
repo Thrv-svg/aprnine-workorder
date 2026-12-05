@@ -29,7 +29,7 @@ export default function RecapPage({ weekStart, onWeekChange }) {
             {shown.totals.total_jobs} pekerjaan, total gaji <strong>{formatRupiah(shown.totals.total_wage)}</strong>,
             masuk daftar Pembayaran gaji.
           </li>
-          <li>Hasil yang diverifikasi setelah ini otomatis masuk periode berikutnya.</li>
+          <li>Pekerjaan yang diverifikasi setelah ini otomatis masuk periode berikutnya.</li>
         </ul>
       ),
       confirmLabel: 'Tutup periode',
@@ -127,7 +127,7 @@ export default function RecapPage({ weekStart, onWeekChange }) {
                   </a>
                 }
               >
-                Ditutup {formatDateTime(closed.created_at)}. Hasil yang diverifikasi setelahnya masuk periode
+                Ditutup {formatDateTime(closed.created_at)}. Pekerjaan yang diverifikasi setelahnya masuk periode
                 berikutnya.
               </Notice>
             ) : shown.is_future ? (
@@ -138,13 +138,13 @@ export default function RecapPage({ weekStart, onWeekChange }) {
                   <Notice
                     tone="warning"
                     action={
-                      <a className="btn btn-outline btn-sm" href="#/verifikasi/hasil">
+                      <a className="btn btn-outline btn-sm" href="#/verifikasi/menunggu">
                         Verifikasi dulu
                       </a>
                     }
                   >
-                    Masih ada {shown.waiting_results} hasil menunggu verifikasi. Kalau periode ditutup sekarang,
-                    hasil itu masuk periode berikutnya.
+                    Masih ada {shown.waiting_results} pekerjaan menunggu verifikasi. Kalau periode ditutup sekarang,
+                    pekerjaan itu masuk periode berikutnya.
                   </Notice>
                 )}
                 <button

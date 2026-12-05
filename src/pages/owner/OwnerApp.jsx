@@ -26,7 +26,7 @@ export default function OwnerApp({ user, onLogout }) {
       label: 'Verifikasi pekerjaan',
       shortLabel: 'Verifikasi',
       icon: 'check',
-      badge: (counts.requests || 0) + (counts.results || 0),
+      badge: counts.results || 0,
     },
     { key: 'rekap', label: 'Rekap gaji mingguan', shortLabel: 'Rekap', icon: 'file' },
     { key: 'pembayaran', label: 'Pembayaran gaji', shortLabel: 'Bayar', icon: 'cash', badge: counts.unpaid_payments || 0 },
@@ -38,7 +38,7 @@ export default function OwnerApp({ user, onLogout }) {
   let activeKey = page;
   switch (page) {
     case 'verifikasi':
-      content = <VerificationPage tab={param1} jobId={param2} counts={counts} />;
+      content = <VerificationPage tab={param1} jobId={param2} />;
       break;
     case 'rekap':
       content = <RecapPage weekStart={weekStart} onWeekChange={setWeekStart} counts={counts} />;

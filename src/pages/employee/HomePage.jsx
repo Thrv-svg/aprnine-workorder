@@ -5,65 +5,29 @@ import { firstName, formatRupiah } from '../../lib/format';
 import { STATUS, STATUS_ORDER } from '../../lib/jobs';
 import { navigate } from '../../lib/router';
 
-function ActionBanners({ inProgress, latestRejected }) {
-  const revision = inProgress.find((job) => job.revision_note);
-  const banners = [];
-
-  if (revision) {
-    banners.push(
-      <Notice
-        key="revisi"
-        tone="error"
-        title={`Owner minta revisi: ${revision.item_name}`}
-        action={
-          <a className="btn btn-primary btn-sm" href={`#/hasil/${revision.id}`}>
-            Perbaiki hasil <Icon name="arrowRight" size={16} />
-          </a>
-        }
-      >
-        {revision.revision_note}
-      </Notice>
-    );
-  }
-
-  const approved = inProgress.filter((job) => job !== revision);
-  if (approved.length) {
-    const [first] = approved;
-    const others = approved.length - 1;
-    banners.push(
-      <Notice
-        key="dikerjakan"
-        tone="info"
-        title={`${first.item_name} sudah disetujui. Kerjakan, lalu input hasilnya di sini.`}
-        action={
-          <a className="btn btn-navy btn-sm" href={`#/hasil/${first.id}`}>
-            Input hasil <Icon name="arrowRight" size={16} />
-          </a>
-        }
-      >
-        {others > 0 && (
-          <a href="#/riwayat?status=dikerjakan">+{others} pekerjaan lain juga menunggu input hasil</a>
-        )}
-      </Notice>
-    );
-  }
-
-  if (latestRejected) {
-    banners.push(
-      <Notice
-        key="ditolak"
-        tone="warning"
-        title={`Pengajuan ${latestRejected.item_name} ditolak owner.`}
-        action={
-          <a className="btn btn-outline btn-sm" href={`#/riwayat/${latestRejected.id}`}>
-            Lihat alasan
-          </a>
-        }
-      />
-    );
-  }
-
-  return banners.length ? <div className="stack">{banners}</div> : null;
+// Pekerjaan yang diminta revisi owner: tampilkan di paling atas supaya cepat diperbaiki.
+function RevisionBanners({ revisions }) {
+  if (!revisions.length) return null;
+  const [first] = revisions;
+  const others = revisions.length - 1;
+  return (
+    <Notice
+      tone="error"
+      title={`Owner minta revisi: ${first.item_name}`}
+      action={
+        <a className="btn btn-primary btn-sm" href={`#/input/${first.id}`}>
+          Perbaiki <Icon name="arrowRight" size={16} />
+        </a>
+      }
+    >
+      {first.revision_note}
+      {others > 0 && (
+        <div>
+          <a href="#/riwayat?status=dikerjakan">+{others} pekerjaan lain juga perlu revisi</a>
+        </div>
+      )}
+    </Notice>
+  );
 }
 
 export default function HomePage({ user, summary }) {
@@ -75,8 +39,8 @@ export default function HomePage({ user, summary }) {
         title={`Halo, ${firstName(user.name)}`}
         subtitle={user.position}
         actions={
-          <a className="btn btn-primary" href="#/ajukan">
-            <Icon name="plus" size={18} /> Ajukan pekerjaan baru
+          <a className="btn btn-primary" href="#/input">
+            <Icon name="plus" size={18} /> Input pekerjaan
           </a>
         }
       />
@@ -86,7 +50,7 @@ export default function HomePage({ user, summary }) {
 
       {data && (
         <div className="stack-lg">
-          <ActionBanners inProgress={data.in_progress} latestRejected={data.latest_rejected} />
+          <RevisionBanners revisions={data.revisions} />
 
           <section className="hero-card">
             <div>
@@ -122,12 +86,12 @@ export default function HomePage({ user, summary }) {
               <EmptyState
                 title="Belum ada pekerjaan"
                 action={
-                  <a className="btn btn-primary" href="#/ajukan">
-                    Ajukan pekerjaan pertama
+                  <a className="btn btn-primary" href="#/input">
+                    Input pekerjaan pertama
                   </a>
                 }
               >
-                Mulai dengan mengajukan pekerjaan ke owner.
+                Input pekerjaan yang sudah selesai beserta fotonya.
               </EmptyState>
             ) : (
               <div className="job-list">

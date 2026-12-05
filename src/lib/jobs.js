@@ -1,32 +1,26 @@
-// Status pekerjaan alur 2 tahap dan helper tampilannya.
+// Status pekerjaan (alur 1 tahap) dan helper tampilannya.
+// Karyawan kirim pekerjaan + foto -> menunggu verifikasi -> owner verifikasi (selesai) atau minta revisi.
 export const STATUS = {
-  diajukan: { label: 'Diajukan', tone: 'amber' },
-  dikerjakan: { label: 'Dikerjakan', tone: 'blue' },
-  menunggu_verifikasi: { label: 'Menunggu verifikasi', short: 'Verifikasi', tone: 'purple' },
+  menunggu_verifikasi: { label: 'Menunggu verifikasi', short: 'Menunggu', tone: 'purple' },
+  dikerjakan: { label: 'Perlu revisi', tone: 'red' },
   selesai: { label: 'Selesai', tone: 'green' },
+  // Status lama (alur 2 tahap), hanya untuk menampilkan data lama.
+  diajukan: { label: 'Diajukan', tone: 'amber' },
   ditolak: { label: 'Ditolak', tone: 'red' },
 };
 
-export const STATUS_ORDER = ['diajukan', 'dikerjakan', 'menunggu_verifikasi', 'selesai', 'ditolak'];
+export const STATUS_ORDER = ['menunggu_verifikasi', 'dikerjakan', 'selesai'];
 
 export const statusLabel = (status) => STATUS[status]?.label || status;
 
-// Angka hasil kalau sudah ada, kalau belum angka target.
+// Masih bisa diubah/dibatalkan karyawan: belum dicek owner atau diminta revisi.
+export const isEditable = (job) => ['menunggu_verifikasi', 'dikerjakan'].includes(job.status);
+export const needsRevision = (job) => job.status === 'dikerjakan';
+
 export const jobQty = (job) => job.actual_qty ?? job.target_qty;
 export const jobStitch = (job) => job.actual_stitch ?? job.target_stitch;
-export const hasResult = (job) => job.actual_qty !== null && job.actual_qty !== undefined;
 
-// Langkah stepper: 1 Diajukan, 2 Disetujui, 3 Hasil dikirim, 4 Selesai.
+// Langkah stepper: 1 Dikirim, 2 Dicek owner, 3 Selesai. Nilai = langkah yang sedang berjalan.
 export function jobStep(job) {
-  switch (job.status) {
-    case 'diajukan':
-    case 'ditolak':
-      return 2;
-    case 'dikerjakan':
-      return 3;
-    case 'menunggu_verifikasi':
-      return 4;
-    default:
-      return 5;
-  }
+  return job.status === 'selesai' ? 4 : 2;
 }

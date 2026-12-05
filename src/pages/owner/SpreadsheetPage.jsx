@@ -6,6 +6,8 @@ import { EXPORT_LIMIT, jobsPath } from '../../lib/exportSheet';
 import { formatDate, formatNumber, formatRupiah } from '../../lib/format';
 import { STATUS, STATUS_ORDER, jobQty, jobStitch } from '../../lib/jobs';
 import { useApi } from '../../lib/useApi';
+import { useToast } from '../../lib/feedback';
+import { downloadPhotosZip } from '../../lib/photos';
 import { recentWeeks, weekOf } from '../../lib/week';
 import ExportModal from './ExportModal';
 import { JobInfo } from './JobInfo';
@@ -16,6 +18,8 @@ export default function SpreadsheetPage({ weekStart }) {
   const [status, setStatus] = useState('all');
   const [exporting, setExporting] = useState(false);
   const [detail, setDetail] = useState(null);
+  const [zipProgress, setZipProgress] = useState(null);
+  const toast = useToast();
   const { data, error, loading, reload } = useApi(jobsPath(period));
 
   const all = data?.items || [];
@@ -28,6 +32,23 @@ export default function SpreadsheetPage({ weekStart }) {
   const sum = (pick) => rows.reduce((total, j) => total + Number(pick(j) || 0), 0);
   const doneWage = all.filter((j) => j.status === 'selesai').reduce((t, j) => t + Number(j.employee_wage), 0);
 
+  const photoCount = rows.filter((j) => j.photo_url).length;
+
+  // Arsip foto ke hardisk (misalnya sebelum database dibersihkan tiap bulan).
+  const downloadZip = async () => {
+    setZipProgress({ done: 0, total: photoCount });
+    try {
+      const name = `foto-aprnine-${period === 'all' ? 'semua-periode' : period}.zip`;
+      const { saved, failed } = await downloadPhotosZip(rows, name, (done, total) => setZipProgress({ done, total }));
+      if (failed) toast.error(`${saved} foto diunduh, ${failed} foto gagal (file tidak ditemukan).`);
+      else toast.success(`${saved} foto diunduh ke ${name}`);
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setZipProgress(null);
+    }
+  };
+
   const weeks = recentWeeks(26);
   const periodOptions = weeks.some((w) => w.start === period) || period === 'all' ? weeks : [weekOf(period), ...weeks];
 
@@ -37,9 +58,21 @@ export default function SpreadsheetPage({ weekStart }) {
         title="Spreadsheet"
         subtitle="Data seluruh pekerjaan dalam bentuk tabel, siap diekspor"
         actions={
-          <button type="button" className="btn btn-success" onClick={() => setExporting(true)}>
-            <Icon name="download" size={18} /> Ekspor .xlsx
-          </button>
+          <>
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={downloadZip}
+              disabled={!photoCount || Boolean(zipProgress)}
+              title="Unduh semua foto pada tabel ini dalam satu file ZIP"
+            >
+              <Icon name="image" size={18} />
+              {zipProgress ? `Mengunduh foto ${zipProgress.done}/${zipProgress.total}` : `Unduh foto (.zip)`}
+            </button>
+            <button type="button" className="btn btn-success" onClick={() => setExporting(true)}>
+              <Icon name="download" size={18} /> Ekspor .xlsx
+            </button>
+          </>
         }
       />
 

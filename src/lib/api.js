@@ -81,6 +81,7 @@ export const api = {
   put: (path, json = {}) => request(path, { method: 'PUT', json }),
   del: (path) => request(path, { method: 'DELETE' }),
   postForm: (path, form) => request(path, { method: 'POST', form }),
+  putForm: (path, form) => request(path, { method: 'PUT', form }),
 };
 
 export function photoUrl(url) {

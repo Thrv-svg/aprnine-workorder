@@ -15,42 +15,29 @@ import {
 import { api, photoUrl } from '../../lib/api';
 import { useDialog, useToast } from '../../lib/feedback';
 import { formatDateTime, formatNumber, formatRupiah } from '../../lib/format';
-import { STATUS_ORDER, hasResult } from '../../lib/jobs';
+import { STATUS_ORDER, jobQty, jobStitch } from '../../lib/jobs';
 import { navigate } from '../../lib/router';
 import { useApi, useRefresh } from '../../lib/useApi';
 import { weekOf } from '../../lib/week';
 
 const FILTERS = [
   ['semua', 'Semua'],
-  ['diajukan', 'Diajukan'],
-  ['dikerjakan', 'Dikerjakan'],
-  ['menunggu_verifikasi', 'Verifikasi'],
+  ['menunggu_verifikasi', 'Menunggu'],
+  ['dikerjakan', 'Perlu revisi'],
   ['selesai', 'Selesai'],
-  ['ditolak', 'Ditolak'],
 ];
 
-const qtyStitch = (qty, stitch) => `${formatNumber(qty)} pcs · ${formatNumber(stitch)} stitch`;
-
 function detailRows(job) {
-  const showResult = hasResult(job) && ['menunggu_verifikasi', 'selesai'].includes(job.status);
-  const sameAsTarget = job.actual_qty === job.target_qty && job.actual_stitch === job.target_stitch;
-  const dateRow = {
-    diajukan: ['Diajukan', job.submitted_at],
-    dikerjakan: ['Disetujui', job.approved_at],
-    menunggu_verifikasi: ['Hasil dikirim', job.result_at],
-    selesai: ['Selesai', job.verified_at],
-    ditolak: ['Ditolak', job.rejected_at],
-  }[job.status];
-
+  const dateRow =
+    job.status === 'selesai' ? ['Diverifikasi', job.verified_at] : ['Dikirim', job.result_at || job.submitted_at];
   return [
     ['Konsumen', job.customer_name],
     ['Barang', job.item_name],
-    (!showResult || !sameAsTarget) && ['Target', qtyStitch(job.target_qty, job.target_stitch)],
-    showResult && ['Hasil', qtyStitch(job.actual_qty, job.actual_stitch)],
-    [showResult ? 'Total nilai' : 'Perkiraan nilai', formatRupiah(job.total_work_value)],
-    dateRow && [dateRow[0], formatDateTime(dateRow[1])],
-    ['dikerjakan', 'selesai'].includes(job.status) && job.owner_note && ['Catatan owner', job.owner_note],
-    showResult ? job.result_note && ['Catatan saya', job.result_note] : job.request_note && ['Catatan saya', job.request_note],
+    ['Jumlah', `${formatNumber(jobQty(job))} pcs · ${formatNumber(jobStitch(job))} stitch`],
+    ['Total nilai', formatRupiah(job.total_work_value)],
+    [dateRow[0], formatDateTime(dateRow[1])],
+    job.status === 'selesai' && job.owner_note && ['Catatan owner', job.owner_note],
+    job.result_note && ['Catatan saya', job.result_note],
   ];
 }
 
@@ -71,8 +58,8 @@ function JobDetail({ job, onBack }) {
 
   const cancelJob = async () => {
     const ok = await dialog.confirm({
-      title: 'Batalkan pengajuan?',
-      message: `${job.item_name} · ${job.customer_name} akan dihapus dari daftar.`,
+      title: 'Batalkan pekerjaan ini?',
+      message: `${job.item_name} · ${job.customer_name} akan dihapus dan tidak dihitung gaji.`,
       confirmLabel: 'Ya, batalkan',
       cancelLabel: 'Tidak',
       tone: 'danger',
@@ -92,81 +79,59 @@ function JobDetail({ job, onBack }) {
     }
   };
 
+  const cancelButton = (
+    <button type="button" className="btn btn-outline-danger" onClick={cancelJob} disabled={busy}>
+      Batalkan
+    </button>
+  );
+
   let footer = null;
-  switch (job.status) {
-    case 'diajukan':
-      footer = (
-        <>
-          <AmountBox label="Perkiraan gaji (25%)" amount={job.employee_wage} tone="amber" />
-          {job.reject_reason && (
-            <p className="field-hint">Diajukan ulang. Alasan penolakan sebelumnya: {job.reject_reason}</p>
-          )}
-          <p className="muted small">Menunggu persetujuan owner. Masih bisa diubah atau dibatalkan.</p>
-          <div className="btn-pair">
-            <a className="btn btn-outline" href={`#/ajukan/${job.id}`}>
-              Edit
-            </a>
-            <button type="button" className="btn btn-outline-danger" onClick={cancelJob} disabled={busy}>
-              Batalkan pengajuan
-            </button>
-          </div>
-        </>
-      );
-      break;
-    case 'dikerjakan':
-      footer = (
-        <>
-          {job.revision_note && (
-            <Notice tone="error" title="Owner minta revisi">
-              {job.revision_note}
-            </Notice>
-          )}
-          <AmountBox label="Perkiraan gaji (25%)" amount={job.employee_wage} tone="blue" />
-          <p className="muted small">Sudah disetujui. Setelah selesai, input hasil dan foto pekerjaan.</p>
-          <a className="btn btn-primary btn-block" href={`#/hasil/${job.id}`}>
-            {job.revision_note ? 'Perbaiki & kirim ulang hasil' : 'Input hasil pekerjaan'}
+  if (job.status === 'menunggu_verifikasi') {
+    footer = (
+      <>
+        <div className="photo-amount">
+          <PhotoLink job={job} />
+          <AmountBox label="Gaji (25%)" amount={job.employee_wage} tone="purple" />
+        </div>
+        <p className="muted small">Menunggu dicek owner. Selama belum diverifikasi, masih bisa diubah atau dibatalkan.</p>
+        <div className="btn-pair">
+          <a className="btn btn-outline" href={`#/input/${job.id}`}>
+            Edit
           </a>
-        </>
-      );
-      break;
-    case 'menunggu_verifikasi':
-      footer = (
-        <>
-          <div className="photo-amount">
-            <PhotoLink job={job} />
-            <AmountBox label="Gaji (25%)" amount={job.employee_wage} tone="purple" />
-          </div>
-          <p className="muted small">Hasil sedang diverifikasi owner. Tidak bisa diubah sementara.</p>
-        </>
-      );
-      break;
-    case 'selesai':
-      footer = (
-        <>
-          <div className="photo-amount">
-            <PhotoLink job={job} />
-            <AmountBox label="Gaji karyawan (25%)" amount={job.employee_wage} tone="green" />
-          </div>
-          <p className="muted small">
-            Sudah diverifikasi dan masuk rekap gaji periode {job.work_date ? weekOf(job.work_date).label : '-'}.
-          </p>
-        </>
-      );
-      break;
-    case 'ditolak':
-      footer = (
-        <>
-          <Notice tone="error" title="Alasan penolakan (owner)">
-            {job.reject_reason}
-          </Notice>
-          <p className="muted small">Data lama akan terisi otomatis di form.</p>
-          <a className="btn btn-primary btn-block" href={`#/ajukan/${job.id}`}>
-            Ajukan ulang
+          {cancelButton}
+        </div>
+      </>
+    );
+  } else if (job.status === 'dikerjakan') {
+    footer = (
+      <>
+        <Notice tone="error" title="Owner minta revisi">
+          {job.revision_note}
+        </Notice>
+        <div className="photo-amount">
+          <PhotoLink job={job} />
+          <AmountBox label="Gaji (25%)" amount={job.employee_wage} tone="blue" />
+        </div>
+        <div className="btn-pair">
+          <a className="btn btn-primary" href={`#/input/${job.id}`}>
+            Perbaiki &amp; kirim ulang
           </a>
-        </>
-      );
-      break;
-    default:
+          {cancelButton}
+        </div>
+      </>
+    );
+  } else if (job.status === 'selesai') {
+    footer = (
+      <>
+        <div className="photo-amount">
+          <PhotoLink job={job} />
+          <AmountBox label="Gaji karyawan (25%)" amount={job.employee_wage} tone="green" />
+        </div>
+        <p className="muted small">
+          Sudah diverifikasi dan masuk rekap gaji periode {job.work_date ? weekOf(job.work_date).label : '-'}.
+        </p>
+      </>
+    );
   }
 
   return (
@@ -208,7 +173,7 @@ export default function JobHistoryPage({ jobId, statusFilter }) {
           {!list.data && list.loading && <Spinner />}
           {list.data && items.length === 0 && (
             <EmptyState title="Belum ada pekerjaan di sini">
-              {filter === 'semua' ? 'Ajukan pekerjaan pertama dari menu Ajukan pekerjaan.' : 'Coba filter lain.'}
+              {filter === 'semua' ? 'Input pekerjaan pertama dari menu Input pekerjaan.' : 'Coba filter lain.'}
             </EmptyState>
           )}
           <div className="job-list">

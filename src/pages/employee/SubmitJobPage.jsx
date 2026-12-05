@@ -1,85 +1,100 @@
-// Langkah 1: ajukan pekerjaan ke owner (juga dipakai untuk edit & ajukan ulang).
+// Input pekerjaan + foto sekaligus (alur 1 tahap). Dipakai juga untuk edit dan perbaikan revisi.
 import { useRef, useState } from 'react';
 import Icon from '../../components/Icon';
+import PhotoField from '../../components/PhotoField';
 import { SuccessModal } from '../../components/Modal';
-import { JobStepper, LoadError, Notice, PageHeader, Spinner, WageBreakdown } from '../../components/ui';
+import { LoadError, Notice, PageHeader, Spinner, WageBreakdown } from '../../components/ui';
 import { api } from '../../lib/api';
 import { useToast } from '../../lib/feedback';
-import { useApi, useRefresh } from '../../lib/useApi';
+import { formatNumber } from '../../lib/format';
+import { isEditable, statusLabel } from '../../lib/jobs';
 import { navigate } from '../../lib/router';
+import { useApi, useRefresh } from '../../lib/useApi';
 import { calcWage } from '../../lib/wage';
-import { statusLabel } from '../../lib/jobs';
 
 const MAX_STITCH = 1_000_000;
 const MAX_QTY = 100_000;
 
+const TEXT = {
+  new: {
+    title: 'Input pekerjaan',
+    subtitle: 'Isi data pekerjaan yang sudah selesai beserta fotonya. Owner akan mengecek lalu memverifikasi.',
+    button: 'Kirim ke owner',
+  },
+  edit: {
+    title: 'Edit pekerjaan',
+    subtitle: 'Pekerjaan belum dicek owner, jadi masih bisa diubah.',
+    button: 'Simpan perubahan',
+  },
+  revision: {
+    title: 'Perbaiki pekerjaan',
+    subtitle: 'Perbaiki sesuai catatan owner, lalu kirim ulang.',
+    button: 'Kirim ulang ke owner',
+  },
+};
+
 const toForm = (job) => ({
   customer_name: job?.customer_name || '',
   item_name: job?.item_name || '',
-  target_stitch: job ? String(job.target_stitch) : '',
-  target_qty: job ? String(job.target_qty) : '',
-  note: job?.request_note || '',
+  stitch: job ? String(job.actual_stitch ?? job.target_stitch) : '',
+  qty: job ? String(job.actual_qty ?? job.target_qty) : '',
+  note: job?.result_note || '',
 });
 
 const isWholeNumber = (value, max) => /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= max;
 
-const TEXT = {
-  new: {
-    title: 'Ajukan pekerjaan',
-    subtitle: 'Langkah 1: ajukan dulu ke owner. Hasil kerja diinput setelah pekerjaan disetujui dan selesai.',
-    button: 'Ajukan ke owner',
-  },
-  edit: {
-    title: 'Edit pengajuan',
-    subtitle: 'Pengajuan belum diproses owner, jadi masih bisa diubah.',
-    button: 'Simpan perubahan',
-  },
-  resubmit: {
-    title: 'Ajukan ulang',
-    subtitle: 'Data lama sudah terisi. Perbaiki sesuai alasan penolakan, lalu ajukan lagi.',
-    button: 'Ajukan ulang ke owner',
-  },
-};
-
-function JobRequestForm({ initialMode, job, customerNames }) {
+function JobForm({ initialMode, job, customerNames }) {
   const toast = useToast();
-  // Mode dikunci saat form dibuka: setelah ajukan ulang, status job berubah tapi teks tetap.
-  const [mode] = useState(initialMode);
   const { refreshAll } = useRefresh();
+  // Mode dikunci saat form dibuka, supaya teks tidak berubah setelah status pekerjaan berubah.
+  const [mode] = useState(initialMode);
   const [form, setForm] = useState(() => toForm(job));
+  const [photo, setPhoto] = useState(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [success, setSuccess] = useState(null);
+  const [sent, setSent] = useState(null);
   const submittingRef = useRef(false);
   const text = TEXT[mode];
 
   const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
-  const estimate = calcWage(form.target_stitch, form.target_qty);
-  const stitchInvalid = form.target_stitch !== '' && !isWholeNumber(form.target_stitch, MAX_STITCH);
-  const qtyInvalid = form.target_qty !== '' && !isWholeNumber(form.target_qty, MAX_QTY);
+  const wage = calcWage(form.stitch, form.qty);
+  const stitchInvalid = form.stitch !== '' && !isWholeNumber(form.stitch, MAX_STITCH);
+  const qtyInvalid = form.qty !== '' && !isWholeNumber(form.qty, MAX_QTY);
+  const needsPhoto = !photo && !job?.photo_url;
+  const incomplete = !form.customer_name.trim() || !form.item_name.trim();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     // Ref, bukan state: dua ketukan cepat bisa lolos sebelum state ter-update.
-    if (submittingRef.current) return;
-    if (!isWholeNumber(form.target_stitch, MAX_STITCH) || !isWholeNumber(form.target_qty, MAX_QTY)) {
-      toast.error('Target stitching dan jumlah barang harus angka bulat lebih dari 0.');
+    if (submittingRef.current || photoBusy) return;
+    if (!isWholeNumber(form.stitch, MAX_STITCH) || !isWholeNumber(form.qty, MAX_QTY)) {
+      toast.error('Stitching dan jumlah barang harus angka bulat lebih dari 0.');
+      return;
+    }
+    if (needsPhoto) {
+      toast.error('Foto hasil pekerjaan wajib diunggah.');
       return;
     }
     submittingRef.current = true;
     setSubmitting(true);
+    const body = new FormData();
+    body.append('customer_name', form.customer_name);
+    body.append('item_name', form.item_name);
+    body.append('stitch_per_item', form.stitch);
+    body.append('quantity_pcs', form.qty);
+    body.append('note', form.note);
+    if (photo) body.append('photo', photo);
     try {
-      const body = {
-        ...form,
-        target_stitch: Number(form.target_stitch),
-        target_qty: Number(form.target_qty),
-      };
-      const data = mode === 'new' ? await api.post('/me/jobs', body) : await api.put(`/me/jobs/${job.id}`, body);
-      refreshAll();
+      const data =
+        mode === 'new'
+          ? await api.postForm('/me/jobs', body)
+          : await api.putForm(`/me/jobs/${job.id}`, body);
       if (mode === 'edit') {
         toast.success(data.message);
+        refreshAll();
         navigate(`/riwayat/${data.job.id}`);
       } else {
-        setSuccess(data.job);
+        setSent(data.job);
       }
     } catch (err) {
       toast.error(err.message);
@@ -89,23 +104,30 @@ function JobRequestForm({ initialMode, job, customerNames }) {
     }
   };
 
-  const startAnother = () => {
-    setSuccess(null);
-    if (mode === 'new') {
-      // Konsumen dibiarkan: biasanya beberapa barang untuk konsumen yang sama.
-      setForm((f) => ({ ...toForm(null), customer_name: f.customer_name }));
-    } else {
-      navigate('/ajukan');
+  const inputAgain = () => {
+    setSent(null);
+    refreshAll();
+    if (mode !== 'new') {
+      navigate('/input');
+      return;
     }
+    // Konsumen dibiarkan: biasanya beberapa barang untuk konsumen yang sama.
+    setForm((f) => ({ ...toForm(null), customer_name: f.customer_name }));
+    setPhoto(null);
+  };
+
+  const leave = (to) => {
+    refreshAll();
+    navigate(to);
   };
 
   return (
     <>
       <PageHeader title={text.title} subtitle={text.subtitle} />
 
-      {mode === 'resubmit' && job.reject_reason && (
-        <Notice tone="error" title="Alasan penolakan (owner)">
-          {job.reject_reason}
+      {mode === 'revision' && job.revision_note && (
+        <Notice tone="error" title="Catatan revisi dari owner">
+          {job.revision_note}
         </Notice>
       )}
 
@@ -146,7 +168,7 @@ function JobRequestForm({ initialMode, job, customerNames }) {
 
           <div className="field-grid">
             <div className="field">
-              <label htmlFor="stitch">Target stitching / barang *</label>
+              <label htmlFor="stitch">Stitching / barang *</label>
               <input
                 id="stitch"
                 className={`input ${stitchInvalid ? 'input-invalid' : ''}`}
@@ -155,14 +177,14 @@ function JobRequestForm({ initialMode, job, customerNames }) {
                 min="1"
                 step="1"
                 placeholder="10000"
-                value={form.target_stitch}
-                onChange={set('target_stitch')}
+                value={form.stitch}
+                onChange={set('stitch')}
                 required
               />
               {stitchInvalid && <p className="field-error">Angka bulat 1 - 1.000.000</p>}
             </div>
             <div className="field">
-              <label htmlFor="qty">Target jumlah barang (pcs) *</label>
+              <label htmlFor="qty">Jumlah barang (pcs) *</label>
               <input
                 id="qty"
                 className={`input ${qtyInvalid ? 'input-invalid' : ''}`}
@@ -171,12 +193,24 @@ function JobRequestForm({ initialMode, job, customerNames }) {
                 min="1"
                 step="1"
                 placeholder="50"
-                value={form.target_qty}
-                onChange={set('target_qty')}
+                value={form.qty}
+                onChange={set('qty')}
                 required
               />
               {qtyInvalid && <p className="field-error">Angka bulat 1 - 100.000</p>}
             </div>
+          </div>
+
+          <div className="field">
+            <span className="label">Foto hasil pekerjaan *</span>
+            <PhotoField
+              file={photo}
+              onChange={setPhoto}
+              existingUrl={job?.photo_url}
+              onBusyChange={setPhotoBusy}
+              onError={toast.error}
+              disabled={submitting}
+            />
           </div>
 
           <div className="field">
@@ -195,46 +229,41 @@ function JobRequestForm({ initialMode, job, customerNames }) {
 
         <aside className="form-side">
           <section className="card">
-            <h2 className="card-title">Perkiraan gaji</h2>
+            <h2 className="card-title">Perhitungan otomatis</h2>
             <WageBreakdown
               lines={[
-                ['Harga per barang (15%)', estimate.pricePerItem],
-                ['Perkiraan nilai', estimate.totalWorkValue],
+                ['Harga per barang (15%)', wage.pricePerItem],
+                ['Total nilai pekerjaan', wage.totalWorkValue],
               ]}
-              totalLabel="Perkiraan gaji (25%)"
-              total={estimate.wage}
+              totalLabel="Gaji karyawan (25%)"
+              total={wage.wage}
             />
           </section>
-
-          <section className="card">
-            <h2 className="card-title">Alur pekerjaan</h2>
-            {/* Setelah diajukan, langkah berikutnya adalah persetujuan owner. */}
-            <JobStepper job={{ status: 'diajukan' }} />
-            <p className="muted small">Setelah owner setuju, kerjakan lalu input hasilnya.</p>
-          </section>
-
+          <Notice tone="purple">Gaji masuk rekap setelah owner memverifikasi pekerjaan ini.</Notice>
           <button
             type="submit"
             className="btn btn-primary btn-block btn-lg"
-            disabled={submitting || !form.customer_name.trim() || !form.item_name.trim()}
+            disabled={submitting || photoBusy || needsPhoto || incomplete}
           >
             {submitting ? 'Mengirim...' : text.button}
           </button>
+          {needsPhoto && <p className="field-hint center">Tambahkan foto dulu untuk mengirim.</p>}
         </aside>
       </form>
 
-      {success && (
+      {sent && (
         <SuccessModal
-          title={mode === 'resubmit' ? 'Pekerjaan berhasil diajukan ulang' : 'Pekerjaan berhasil diajukan'}
-          subtitle={`${success.item_name} · ${success.customer_name}`}
-          message="Menunggu persetujuan owner. Setelah disetujui, kerjakan dan input hasilnya."
-          onClose={startAnother}
+          tone="purple"
+          title={mode === 'revision' ? 'Perbaikan terkirim' : 'Pekerjaan terkirim'}
+          subtitle={`${sent.item_name} · ${sent.customer_name} · ${formatNumber(sent.actual_qty)} pcs`}
+          message="Menunggu verifikasi owner."
+          onClose={() => leave(`/riwayat/${sent.id}`)}
           actions={
             <>
-              <button type="button" className="btn btn-outline" onClick={startAnother}>
-                Ajukan lagi
+              <button type="button" className="btn btn-outline" onClick={inputAgain}>
+                Input lagi
               </button>
-              <button type="button" className="btn btn-primary" onClick={() => navigate(`/riwayat/${success.id}`)}>
+              <button type="button" className="btn btn-primary" onClick={() => leave(`/riwayat/${sent.id}`)}>
                 Lihat riwayat
               </button>
             </>
@@ -250,22 +279,22 @@ export default function SubmitJobPage({ jobId }) {
   const customers = useApi('/customers');
   const customerNames = (customers.data || []).map((c) => c.name);
 
-  if (!jobId) return <JobRequestForm initialMode="new" customerNames={customerNames} />;
+  if (!jobId) return <JobForm initialMode="new" customerNames={customerNames} />;
 
   if (!existing.data) {
     return (
       <>
-        <PageHeader title="Ajukan pekerjaan" />
+        <PageHeader title={TEXT.new.title} />
         {existing.loading ? <Spinner /> : <LoadError error={existing.error} onRetry={existing.reload} />}
       </>
     );
   }
 
   const job = existing.data;
-  if (!['diajukan', 'ditolak'].includes(job.status)) {
+  if (!isEditable(job)) {
     return (
       <>
-        <PageHeader title="Pengajuan tidak bisa diubah" />
+        <PageHeader title="Pekerjaan tidak bisa diubah" />
         <Notice
           tone="warning"
           action={
@@ -281,6 +310,10 @@ export default function SubmitJobPage({ jobId }) {
   }
 
   return (
-    <JobRequestForm initialMode={job.status === 'ditolak' ? 'resubmit' : 'edit'} job={job} customerNames={customerNames} />
+    <JobForm
+      initialMode={job.status === 'dikerjakan' ? 'revision' : 'edit'}
+      job={job}
+      customerNames={customerNames}
+    />
   );
 }

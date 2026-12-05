@@ -1,4 +1,5 @@
 // Endpoint karyawan (/api/me): semua data otomatis dibatasi ke akun yang login.
+// Alur 1 tahap: karyawan mengirim pekerjaan + foto sekaligus, owner langsung memverifikasi.
 import express from 'express';
 import { pool, withTransaction } from '../db.js';
 import { savePhoto, uploadPhoto } from '../storage.js';
@@ -17,12 +18,15 @@ import { badRequest, conflict, notFound, route } from '../lib/http.js';
 
 const router = express.Router();
 
-function readRequestInput(body) {
+// Status yang masih boleh diubah/dibatalkan karyawan: belum dicek owner, atau diminta revisi.
+const EDITABLE = ['menunggu_verifikasi', 'dikerjakan'];
+
+function readJobInput(body) {
   return {
     customerName: cleanText(body.customer_name, { label: 'Nama konsumen', min: 2, max: 120, required: true }),
     itemName: cleanText(body.item_name, { label: 'Nama barang', min: 2, max: 150, required: true }),
-    targetStitch: requireInt(body.target_stitch, { label: 'Target stitching', max: MAX_STITCH }),
-    targetQty: requireInt(body.target_qty, { label: 'Target jumlah barang', max: MAX_QTY }),
+    stitch: requireInt(body.stitch_per_item, { label: 'Stitching per barang', max: MAX_STITCH }),
+    qty: requireInt(body.quantity_pcs, { label: 'Jumlah barang', max: MAX_QTY }),
     note: cleanText(body.note, { label: 'Catatan', max: 500 }),
   };
 }
@@ -36,7 +40,7 @@ async function getOwnJob(userId, rawId) {
 const lockedMessage = (status) =>
   `Pekerjaan ini berstatus "${STATUS_LABELS[status] || status}" dan tidak bisa diubah. Muat ulang halaman.`;
 
-// Beranda: pendapatan minggu ini, jumlah per status, pekerjaan yang perlu ditindaklanjuti.
+// Beranda: pendapatan minggu ini, jumlah per status, pekerjaan yang diminta revisi.
 router.get(
   '/summary',
   route(async (req, res) => {
@@ -47,18 +51,16 @@ router.get(
        FROM jobs WHERE user_id = ? AND status = 'selesai' AND work_date BETWEEN ? AND ?`,
       [userId, week.start, week.end]
     );
-    const [counts, inProgress, rejected, recent] = await Promise.all([
+    const [counts, revisions, recent] = await Promise.all([
       countByStatus(userId),
-      listJobs({ userId, statuses: ['dikerjakan'], sort: 'oldest_approved', limit: 20 }),
-      listJobs({ userId, statuses: ['ditolak'], limit: 1 }),
+      listJobs({ userId, statuses: ['dikerjakan'], sort: 'recent', limit: 20 }),
       listJobs({ userId, limit: 5 }),
     ]);
     res.json({
       week,
       income: { wage: Number(income.wage), jobs: Number(income.jobs) },
       counts,
-      in_progress: inProgress,
-      latest_rejected: rejected[0] || null,
+      revisions,
       recent,
     });
   })
@@ -83,44 +85,59 @@ router.get(
   })
 );
 
-// Langkah 1: ajukan pekerjaan (tanpa foto). Gaji masih perkiraan dari target.
+// Kirim pekerjaan + foto sekaligus. Langsung menunggu verifikasi owner.
 router.post(
   '/jobs',
+  uploadPhoto,
   route(async (req, res) => {
-    const input = readRequestInput(req.body);
-    const wage = calcWage(input.targetStitch, input.targetQty);
+    const input = readJobInput(req.body);
+    if (!req.file) throw badRequest('Foto hasil pekerjaan wajib diunggah');
+    const wage = calcWage(input.stitch, input.qty);
 
+    // Cek kiriman ganda sebelum upload foto, supaya foto tidak tersimpan dobel.
+    const [[recent]] = await pool.query(
+      `SELECT j.id FROM jobs j JOIN customers c ON c.id = j.customer_id
+       WHERE j.user_id = ? AND LOWER(c.name) = LOWER(?) AND j.item_name = ?
+         AND j.actual_stitch = ? AND j.actual_qty = ? AND j.submitted_at >= NOW() - INTERVAL 2 MINUTE
+       LIMIT 1`,
+      [req.user.id, input.customerName, input.itemName, input.stitch, input.qty]
+    );
+    if (recent) {
+      throw conflict(
+        'Pekerjaan yang sama baru saja terkirim. Cek Riwayat pekerjaan. ' +
+          'Kalau memang ada 2 pekerjaan sama, tunggu 2 menit lalu kirim lagi.'
+      );
+    }
+
+    const photoUrl = await savePhoto(req.file);
     const id = await withTransaction(async (conn) => {
-      // Kunci per karyawan: kiriman ganda (klik dobel) diproses satu per satu.
+      // Kunci per karyawan: kiriman paralel (klik dobel) diproses satu per satu.
       await conn.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [req.user.id]);
       const customerId = await findOrCreateCustomer(conn, input.customerName);
-
       const [[duplicate]] = await conn.query(
         `SELECT id FROM jobs
          WHERE user_id = ? AND customer_id = ? AND item_name = ?
-           AND target_stitch = ? AND target_qty = ?
-           AND submitted_at >= NOW() - INTERVAL 2 MINUTE
+           AND actual_stitch = ? AND actual_qty = ? AND submitted_at >= NOW() - INTERVAL 2 MINUTE
          LIMIT 1`,
-        [req.user.id, customerId, input.itemName, input.targetStitch, input.targetQty]
+        [req.user.id, customerId, input.itemName, input.stitch, input.qty]
       );
-      if (duplicate) {
-        throw conflict(
-          'Pengajuan yang sama baru saja terkirim. Cek Riwayat pekerjaan. ' +
-            'Kalau memang ada 2 pekerjaan sama, tunggu 2 menit lalu ajukan lagi.'
-        );
-      }
+      if (duplicate) throw conflict('Pekerjaan yang sama baru saja terkirim. Cek Riwayat pekerjaan.');
 
       const [result] = await conn.query(
         `INSERT INTO jobs (
-           user_id, customer_id, item_name, target_stitch, target_qty, request_note,
-           price_per_item, total_work_value, employee_wage, status, submitted_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'diajukan', NOW())`,
+           user_id, customer_id, item_name, target_stitch, target_qty, actual_stitch, actual_qty,
+           photo_url, result_note, price_per_item, total_work_value, employee_wage,
+           status, submitted_at, result_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'menunggu_verifikasi', NOW(), NOW())`,
         [
           req.user.id,
           customerId,
           input.itemName,
-          input.targetStitch,
-          input.targetQty,
+          input.stitch,
+          input.qty,
+          input.stitch,
+          input.qty,
+          photoUrl,
           input.note,
           wage.price_per_item,
           wage.total_work_value,
@@ -130,105 +147,69 @@ router.post(
       return result.insertId;
     });
 
-    res.status(201).json({ message: 'Pekerjaan berhasil diajukan', job: await getJob(id) });
+    res.status(201).json({ message: 'Pekerjaan terkirim, menunggu verifikasi owner', job: await getJob(id) });
   })
 );
 
-// Edit pengajuan (status Diajukan) atau ajukan ulang (status Ditolak).
+// Edit (belum dicek owner) atau perbaiki (diminta revisi). Foto lama dipakai kalau tidak diganti.
 router.put(
   '/jobs/:id',
+  uploadPhoto,
   route(async (req, res) => {
-    const id = requireId(req.params.id);
-    const input = readRequestInput(req.body);
-    const wage = calcWage(input.targetStitch, input.targetQty);
+    const input = readJobInput(req.body);
+    const job = await getOwnJob(req.user.id, req.params.id);
+    if (!EDITABLE.includes(job.status)) throw conflict(lockedMessage(job.status));
+    if (!req.file && !job.photo_url) throw badRequest('Foto hasil pekerjaan wajib diunggah');
 
-    const resubmitted = await withTransaction(async (conn) => {
-      const [[job]] = await conn.query('SELECT user_id, status FROM jobs WHERE id = ? FOR UPDATE', [id]);
-      if (!job || job.user_id !== req.user.id) throw notFound('Pekerjaan tidak ditemukan');
-      if (!['diajukan', 'ditolak'].includes(job.status)) throw conflict(lockedMessage(job.status));
+    const photoUrl = req.file ? await savePhoto(req.file) : job.photo_url;
+    const wage = calcWage(input.stitch, input.qty);
+    const wasRevision = job.status === 'dikerjakan';
 
+    await withTransaction(async (conn) => {
       const customerId = await findOrCreateCustomer(conn, input.customerName);
-      const isResubmit = job.status === 'ditolak';
-      // Alasan penolakan lama disimpan supaya owner tahu ini pengajuan ulang.
-      await conn.query(
+      const [result] = await conn.query(
         `UPDATE jobs SET
-           customer_id = ?, item_name = ?, target_stitch = ?, target_qty = ?, request_note = ?,
-           price_per_item = ?, total_work_value = ?, employee_wage = ?,
-           status = 'diajukan'${isResubmit ? ', submitted_at = NOW()' : ''}
-         WHERE id = ?`,
+           customer_id = ?, item_name = ?, target_stitch = ?, target_qty = ?, actual_stitch = ?, actual_qty = ?,
+           photo_url = ?, result_note = ?, price_per_item = ?, total_work_value = ?, employee_wage = ?,
+           status = 'menunggu_verifikasi', result_at = NOW()
+         WHERE id = ? AND user_id = ? AND status IN ('menunggu_verifikasi', 'dikerjakan')`,
         [
           customerId,
           input.itemName,
-          input.targetStitch,
-          input.targetQty,
+          input.stitch,
+          input.qty,
+          input.stitch,
+          input.qty,
+          photoUrl,
           input.note,
           wage.price_per_item,
           wage.total_work_value,
           wage.employee_wage,
-          id,
+          job.id,
+          req.user.id,
         ]
       );
-      return isResubmit;
+      if (!result.affectedRows) throw conflict('Pekerjaan ini baru saja diproses owner. Muat ulang halaman.');
     });
 
     res.json({
-      message: resubmitted ? 'Pekerjaan berhasil diajukan ulang' : 'Perubahan pengajuan disimpan',
-      job: await getJob(id),
+      message: wasRevision ? 'Perbaikan terkirim, menunggu verifikasi owner' : 'Perubahan disimpan',
+      job: await getJob(job.id),
     });
   })
 );
 
-// Batalkan pengajuan: hanya selama belum diproses owner.
+// Batalkan kiriman: hanya selama belum diverifikasi owner.
 router.delete(
   '/jobs/:id',
   route(async (req, res) => {
     const job = await getOwnJob(req.user.id, req.params.id);
     const [result] = await pool.query(
-      `DELETE FROM jobs WHERE id = ? AND user_id = ? AND status = 'diajukan'`,
+      `DELETE FROM jobs WHERE id = ? AND user_id = ? AND status IN ('menunggu_verifikasi', 'dikerjakan')`,
       [job.id, req.user.id]
     );
     if (!result.affectedRows) throw conflict(lockedMessage(job.status));
-    res.json({ message: 'Pengajuan dibatalkan' });
-  })
-);
-
-// Langkah 2: kirim hasil (jumlah & stitching aktual + foto). Gaji final dari hasil aktual.
-router.post(
-  '/jobs/:id/result',
-  uploadPhoto,
-  route(async (req, res) => {
-    const actualQty = requireInt(req.body.actual_qty, { label: 'Jumlah barang selesai', max: MAX_QTY });
-    const actualStitch = requireInt(req.body.actual_stitch, { label: 'Stitching aktual', max: MAX_STITCH });
-    const note = cleanText(req.body.note, { label: 'Catatan', max: 500 });
-
-    const job = await getOwnJob(req.user.id, req.params.id);
-    if (job.status !== 'dikerjakan') throw conflict(lockedMessage(job.status));
-    // Saat revisi, foto lama boleh dipakai lagi.
-    if (!req.file && !job.photo_url) throw badRequest('Foto hasil pekerjaan wajib diunggah');
-
-    const photoUrl = req.file ? await savePhoto(req.file) : job.photo_url;
-    const wage = calcWage(actualStitch, actualQty);
-    const [result] = await pool.query(
-      `UPDATE jobs SET
-         actual_qty = ?, actual_stitch = ?, result_note = ?, photo_url = ?,
-         price_per_item = ?, total_work_value = ?, employee_wage = ?,
-         status = 'menunggu_verifikasi', result_at = NOW()
-       WHERE id = ? AND user_id = ? AND status = 'dikerjakan'`,
-      [
-        actualQty,
-        actualStitch,
-        note,
-        photoUrl,
-        wage.price_per_item,
-        wage.total_work_value,
-        wage.employee_wage,
-        job.id,
-        req.user.id,
-      ]
-    );
-    if (!result.affectedRows) throw conflict('Hasil pekerjaan ini sudah terkirim. Muat ulang halaman.');
-
-    res.json({ message: 'Hasil berhasil dikirim', job: await getJob(job.id) });
+    res.json({ message: 'Pekerjaan dibatalkan' });
   })
 );
 

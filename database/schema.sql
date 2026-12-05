@@ -22,10 +22,11 @@ CREATE TABLE IF NOT EXISTS customers (
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- Satu baris = satu pekerjaan, dari pengajuan (langkah 1) sampai hasil diverifikasi (langkah 2).
--- Alur status: diajukan -> dikerjakan -> menunggu_verifikasi -> selesai
---              diajukan -> ditolak -> (ajukan ulang) diajukan
---              menunggu_verifikasi -> (minta revisi) dikerjakan
+-- Satu baris = satu pekerjaan. Alur 1 tahap: karyawan kirim pekerjaan + foto sekaligus.
+-- Alur status: menunggu_verifikasi -> selesai (diverifikasi owner)
+--              menunggu_verifikasi -> dikerjakan (owner minta revisi) -> menunggu_verifikasi
+-- Status 'diajukan' & 'ditolak' sisa alur 2 tahap lama, tidak dipakai lagi.
+-- target_* dan actual_* berisi angka yang sama pada alur 1 tahap.
 CREATE TABLE IF NOT EXISTS jobs (
   id INT AUTO_INCREMENT PRIMARY KEY,
   user_id INT NOT NULL,

@@ -824,7 +824,7 @@ select.input {
 
 .status-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
 
@@ -1127,7 +1127,7 @@ select.input {
   margin: 12px 0 4px;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 4px;
 }
 
@@ -1928,9 +1928,7 @@ select.input {
     grid-template-columns: minmax(0, 1fr) minmax(280px, 0.9fr);
   }
 
-  .status-grid {
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  }
+
 }
 
 @media (max-width: 900px) {
@@ -2573,4 +2571,17 @@ select.input {
 .spinner-light {
   border-color: rgba(255, 255, 255, 0.25);
   border-top-color: #fff;
+}
+
+.photo-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.photo-block .photo-banner {
+  width: 100%;
+  margin-bottom: 0;
 }

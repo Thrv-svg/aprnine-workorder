@@ -105,7 +105,7 @@ export async function resolveWorkDate(conn, date) {
 
 export const STATUS_LABELS = {
   diajukan: 'Diajukan',
-  dikerjakan: 'Dikerjakan',
+  dikerjakan: 'Perlu revisi',
   menunggu_verifikasi: 'Menunggu verifikasi',
   selesai: 'Selesai',
   ditolak: 'Ditolak',
