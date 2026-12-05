@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { api } from './api';
 
 // refreshKey naik setiap ada perubahan data atau aplikasi dibuka lagi -> semua data dimuat ulang.
@@ -34,4 +34,24 @@ export function useApi(path, { enabled = true } = {}) {
     loading: active && result.key !== requestKey,
     reload,
   };
+}
+
+// Muat ulang data ringkasan (angka badge) setiap pindah halaman (`key` berubah) dan berkala
+// selama aplikasi terbuka, supaya kiriman baru dari HP lain langsung terhitung.
+export function useAutoReload(reload, { key, intervalMs = 30_000 } = {}) {
+  const firstRun = useRef(true);
+  useEffect(() => {
+    if (firstRun.current) {
+      firstRun.current = false;
+      return;
+    }
+    reload();
+  }, [key, reload]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') reload();
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [reload, intervalMs]);
 }

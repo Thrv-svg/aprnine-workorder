@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import AppShell from '../../components/AppShell';
-import { useApi } from '../../lib/useApi';
+import { useApi, useAutoReload } from '../../lib/useApi';
 import { useRoute } from '../../lib/router';
 import { weekOf } from '../../lib/week';
 import DashboardPage from './DashboardPage';
@@ -15,6 +15,7 @@ export default function OwnerApp({ user, onLogout }) {
   const [page = 'dashboard', param1, param2] = segments;
   const summary = useApi('/owner/summary');
   const counts = summary.data || {};
+  useAutoReload(summary.reload, { key: `${page}/${param1 || ''}` });
   // Periode yang dipilih dipakai bersama oleh Dashboard, Rekap, dan Spreadsheet.
   const [weekStart, setWeekStart] = useState(() => weekOf().start);
 

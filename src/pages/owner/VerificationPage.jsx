@@ -17,7 +17,7 @@ import { api } from '../../lib/api';
 import { useDialog, useToast } from '../../lib/feedback';
 import { formatRupiah } from '../../lib/format';
 import { navigate } from '../../lib/router';
-import { useApi, useRefresh } from '../../lib/useApi';
+import { useApi, useAutoReload, useRefresh } from '../../lib/useApi';
 import { requestRows, resultRows } from '../../lib/ownerJobRows';
 import { JobInfo, JobPhoto } from './JobInfo';
 
@@ -221,6 +221,7 @@ export default function VerificationPage({ tab: rawTab, jobId, counts }) {
   const toast = useToast();
   const { refreshAll } = useRefresh();
   const list = useApi(TABS[tab].path);
+  useAutoReload(list.reload, { key: tab });
   const items = list.data?.items || [];
   const selectedId = jobId ? Number(jobId) : null;
   const selected = items.find((job) => job.id === selectedId) || null;
@@ -272,9 +273,11 @@ export default function VerificationPage({ tab: rawTab, jobId, counts }) {
     }
   };
 
+  // Tab yang sedang dibuka memakai jumlah dari daftarnya sendiri (selalu cocok dengan isinya).
+  const countFor = (key, fallback) => (key === tab && list.data ? items.length : fallback ?? 0);
   const tabOptions = [
-    ['pengajuan', `Pengajuan (${counts.requests ?? 0})`],
-    ['hasil', `Hasil pekerjaan (${counts.results ?? 0})`],
+    ['pengajuan', `Pengajuan (${countFor('pengajuan', counts.requests)})`],
+    ['hasil', `Hasil pekerjaan (${countFor('hasil', counts.results)})`],
     ['riwayat', 'Riwayat'],
   ];
 

@@ -1,5 +1,5 @@
 import AppShell from '../../components/AppShell';
-import { useApi } from '../../lib/useApi';
+import { useApi, useAutoReload } from '../../lib/useApi';
 import { useRoute } from '../../lib/router';
 import HomePage from './HomePage';
 import SubmitJobPage from './SubmitJobPage';
@@ -12,6 +12,7 @@ export default function EmployeeApp({ user, onLogout }) {
   const [page = 'beranda', param] = segments;
   const summary = useApi('/me/summary');
   const counts = summary.data?.counts || {};
+  useAutoReload(summary.reload, { key: page });
 
   // Badge Riwayat = pekerjaan yang menunggu tindakan karyawan (input hasil / ajukan ulang).
   const items = [
