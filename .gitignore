@@ -25,3 +25,10 @@ npm-debug.log*
 Thumbs.db
 # Vercel CLI
 .vercel/
+
+.vercel
+.env*
+!.env.example
+
+# Dokumen klien (invoice berisi no. rekening) - jangan di-upload
+docs/
