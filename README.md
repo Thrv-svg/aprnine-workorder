@@ -2,10 +2,20 @@
 
 Sistem input kerja bordir dan penggajian mingguan karyawan.
 
-- Frontend: React + Vite, di GitHub Pages
+- Frontend: React + Vite, di Vercel (aprninebordirsistem.vercel.app); GitHub Pages sebagai cadangan
 - Backend: Express di Vercel (`backend/`)
 - Database: TiDB Cloud (MySQL)
 - Foto: Cloudinary
+
+Deploy frontend ke Vercel (dari folder proyek, bukan `backend/`):
+
+```
+npm run build:vercel
+npx vercel deploy --prebuilt --prod
+```
+
+`build:vercel` membuat `.vercel/output` berisi file statis saja, jadi Vercel tidak ikut mendeteksi `backend/`.
+Pertama kali, link dulu: `npx vercel link --yes --project aprninebordirsistem`.
 
 ## Alur kerja
 

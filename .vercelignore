@@ -1,0 +1,14 @@
+# Project Vercel frontend (aprninebordirsistem): hanya kirim yang dibutuhkan untuk build.
+# File rahasia JANGAN ikut terupload.
+.env
+.env.local
+.env.*.local
+backend
+database
+docs
+dist
+node_modules
+Dockerfile
+docker-compose.yml
+render.yaml
+DEPLOY.md

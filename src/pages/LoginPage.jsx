@@ -61,10 +61,9 @@ export default function LoginPage({ onLoggedIn, notice }) {
         <div className="login-hero-text">
           <h2>Catat pekerjaan bordir, pantau gaji mingguan.</h2>
           <ol>
-            <li>Ajukan pekerjaan ke owner</li>
-            <li>Kerjakan setelah disetujui</li>
-            <li>Kirim hasil + foto</li>
-            <li>Gaji masuk rekap setelah diverifikasi</li>
+            <li>Input pekerjaan + foto hasil</li>
+            <li>Owner mengecek dan memverifikasi</li>
+            <li>Gaji masuk rekap mingguan</li>
           </ol>
         </div>
       </section>
