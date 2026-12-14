@@ -12,6 +12,8 @@ import {
 import { isValidDate, todayWIB, weekFromQuery } from '../lib/dates.js';
 import { cleanText, requireId, requireIdList } from '../lib/validate.js';
 import { badRequest, conflict, notFound, route } from '../lib/http.js';
+import { SHIFTS } from '../allowances.js';
+import { getSettings, updateSettings } from '../settings.js';
 
 const router = express.Router();
 
@@ -45,7 +47,7 @@ router.get(
       `SELECT COUNT(*) AS pending FROM users WHERE role = 'karyawan' AND approval_status = 'pending'`
     );
     const [[unpaid]] = await pool.query(
-      `SELECT COUNT(*) AS total, COALESCE(SUM(total_wage), 0) AS amount
+      `SELECT COUNT(*) AS total, COALESCE(SUM(total_wage + meal_amount + bonus_amount), 0) AS amount
        FROM payroll_payments WHERE payment_status = 'Belum Dibayar'`
     );
     res.json({
@@ -170,6 +172,60 @@ router.post(
   })
 );
 
+// Batalkan verifikasi: pekerjaan Selesai dikembalikan ke karyawan (Perlu revisi) untuk diperbaiki.
+// Hanya selama periode gajinya belum ditutup, karena setelah ditutup rekap & gaji sudah dikunci.
+router.post(
+  '/jobs/:id/unverify',
+  route(async (req, res) => {
+    const id = requireId(req.params.id);
+    const reason = readReason(req.body);
+    await withTransaction(async (conn) => {
+      const [[job]] = await conn.query('SELECT status, work_date FROM jobs WHERE id = ? FOR UPDATE', [id]);
+      if (!job) throw notFound('Pekerjaan tidak ditemukan');
+      if (job.status !== 'selesai') {
+        throw conflict(`Pekerjaan ini berstatus "${STATUS_LABELS[job.status]}". Muat ulang halaman.`);
+      }
+      const [[closed]] = await conn.query(
+        `SELECT period_label FROM payroll_periods
+         WHERE ? BETWEEN start_date AND end_date LIMIT 1 FOR UPDATE`,
+        [job.work_date]
+      );
+      if (closed) {
+        throw conflict(
+          `Periode ${closed.period_label} sudah ditutup, jadi verifikasi tidak bisa dibatalkan lagi.`
+        );
+      }
+      await conn.query(
+        `UPDATE jobs SET status = 'dikerjakan', revision_note = ?, revision_at = NOW(),
+           verified_at = NULL, work_date = NULL, owner_note = NULL
+         WHERE id = ?`,
+        [reason, id]
+      );
+    });
+    res.json({
+      message: 'Verifikasi dibatalkan. Pekerjaan dikembalikan ke karyawan untuk diperbaiki.',
+      job: await getJob(id),
+    });
+  })
+);
+
+// ---------- Pengaturan ----------
+
+router.get(
+  '/settings',
+  route(async (_req, res) => {
+    res.json(await getSettings());
+  })
+);
+
+router.put(
+  '/settings',
+  route(async (req, res) => {
+    const settings = await updateSettings(req.body || {});
+    res.json({ message: 'Pengaturan disimpan', settings });
+  })
+);
+
 // ---------- Akun karyawan ----------
 
 const ACCOUNT_STATUSES = ['pending', 'approved', 'rejected'];
@@ -179,7 +235,7 @@ router.get(
   route(async (req, res) => {
     const status = ACCOUNT_STATUSES.includes(req.query.status) ? req.query.status : 'pending';
     const [items] = await pool.query(
-      `SELECT id, name, email, avatar_url, approval_status, created_at
+      `SELECT id, name, email, avatar_url, approval_status, shift, created_at
        FROM users WHERE role = 'karyawan' AND approval_status = ?
        ORDER BY created_at DESC, id DESC`,
       [status]
@@ -215,6 +271,21 @@ router.post(
     res.json({
       message: status === 'approved' ? 'Akun karyawan disetujui' : 'Akses akun karyawan dicabut',
     });
+  })
+);
+
+// Shift karyawan (siang/malam): menentukan hari kerja untuk uang makan.
+router.post(
+  '/accounts/:id/shift',
+  route(async (req, res) => {
+    const { shift } = req.body;
+    if (!SHIFTS.includes(shift)) throw badRequest('Shift tidak valid');
+    const [result] = await pool.query(
+      `UPDATE users SET shift = ? WHERE id = ? AND role = 'karyawan'`,
+      [shift, requireId(req.params.id)]
+    );
+    if (!result.affectedRows) throw notFound('Akun karyawan tidak ditemukan');
+    res.json({ message: `Shift diubah ke ${shift === 'malam' ? 'malam' : 'siang'}` });
   })
 );
 

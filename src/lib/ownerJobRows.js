@@ -2,6 +2,12 @@
 import { formatDateTime, formatNumber, formatRupiah } from './format';
 import { jobQty, jobStitch } from './jobs';
 
+// Harga per barang = total nilai / jumlah pcs (= stitching x 15%).
+function unitPrice(job) {
+  const qty = jobQty(job);
+  return qty > 0 ? Number(job.total_work_value) / qty : 0;
+}
+
 // Detail pekerjaan yang sedang menunggu verifikasi.
 export function jobRows(job) {
   return [
@@ -9,6 +15,7 @@ export function jobRows(job) {
     ['Konsumen', job.customer_name],
     ['Barang', job.item_name],
     ['Stitching', `${formatNumber(jobStitch(job))} / barang`],
+    ['Harga per barang', formatRupiah(unitPrice(job))],
     ['Jumlah', `${formatNumber(jobQty(job))} pcs`],
     ['Total nilai', formatRupiah(job.total_work_value)],
     ['Catatan karyawan', job.result_note || '-'],

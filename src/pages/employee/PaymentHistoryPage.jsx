@@ -1,5 +1,6 @@
 import { EmptyState, LoadError, PageHeader, Pill, Spinner } from '../../components/ui';
 import { formatDate, formatPeriod, formatRupiah } from '../../lib/format';
+import { payBreakdown, payTotal } from '../../lib/pay';
 import { useApi } from '../../lib/useApi';
 
 export default function PaymentHistoryPage() {
@@ -7,11 +8,14 @@ export default function PaymentHistoryPage() {
   const payments = data || [];
   const unpaid = payments
     .filter((p) => p.payment_status !== 'Sudah Dibayar')
-    .reduce((sum, p) => sum + Number(p.total_wage), 0);
+    .reduce((sum, p) => sum + payTotal(p), 0);
 
   return (
     <>
-      <PageHeader title="Riwayat pembayaran" subtitle="Gaji mingguan dari pekerjaan yang sudah diverifikasi" />
+      <PageHeader
+        title="Riwayat pembayaran"
+        subtitle="Gaji mingguan dari pekerjaan yang sudah diverifikasi, ditambah uang makan & bonus kehadiran"
+      />
       <LoadError error={error} onRetry={reload} />
       {!data && loading && <Spinner />}
 
@@ -43,7 +47,8 @@ export default function PaymentHistoryPage() {
                       <td data-label="Periode">{formatPeriod(p.start_date, p.end_date)}</td>
                       <td data-label="Pekerjaan">{p.total_jobs}</td>
                       <td data-label="Gaji">
-                        <strong>{formatRupiah(p.total_wage)}</strong>
+                        <strong>{formatRupiah(payTotal(p))}</strong>
+                        <small className="pay-breakdown">{payBreakdown(p)}</small>
                       </td>
                       <td data-label="Status">
                         {p.payment_status === 'Sudah Dibayar' ? (

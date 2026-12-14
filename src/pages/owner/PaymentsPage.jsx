@@ -3,6 +3,7 @@ import { Checkbox, EmptyState, FilterPills, LoadError, PageHeader, Spinner } fro
 import { api } from '../../lib/api';
 import { useDialog, useToast } from '../../lib/feedback';
 import { formatDate, formatPeriod, formatRupiah } from '../../lib/format';
+import { payBreakdown, payTotal } from '../../lib/pay';
 import { useApi, useRefresh } from '../../lib/useApi';
 
 const TABS = [
@@ -22,7 +23,7 @@ export default function PaymentsPage() {
   const rows = data || [];
 
   const checkedRows = unpaid ? rows.filter((p) => checked.includes(p.id)) : [];
-  const total = checkedRows.reduce((sum, p) => sum + Number(p.total_wage), 0);
+  const total = checkedRows.reduce((sum, p) => sum + payTotal(p), 0);
   const allChecked = rows.length > 0 && checkedRows.length === rows.length;
   const toggle = (id) => setChecked((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
 
@@ -34,7 +35,7 @@ export default function PaymentsPage() {
           <ul className="plain-list">
             {checkedRows.map((p) => (
               <li key={p.id}>
-                {p.employee_name} ({formatPeriod(p.start_date, p.end_date)}): {formatRupiah(p.total_wage)}
+                {p.employee_name} ({formatPeriod(p.start_date, p.end_date)}): {formatRupiah(payTotal(p))}
               </li>
             ))}
           </ul>
@@ -95,8 +96,9 @@ export default function PaymentsPage() {
                   Periode {formatPeriod(p.start_date, p.end_date)} · {p.total_jobs} pekerjaan
                   {!unpaid && ` · dibayar ${formatDate(p.paid_at)}`}
                 </span>
+                <span className="pay-breakdown">{payBreakdown(p)}</span>
               </div>
-              <strong className="pay-row-amount">{formatRupiah(p.total_wage)}</strong>
+              <strong className="pay-row-amount">{formatRupiah(payTotal(p))}</strong>
             </div>
           ))}
         </div>

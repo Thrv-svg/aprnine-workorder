@@ -15,17 +15,24 @@ import { weekOf } from '../lib/dates.js';
 import { calcWage } from '../lib/wage.js';
 import { MAX_QTY, MAX_STITCH, cleanText, requireId, requireInt } from '../lib/validate.js';
 import { badRequest, conflict, notFound, route } from '../lib/http.js';
+import { FULL_WEEK_DAYS, attendanceDateFor, computeAllowances, emptyAllowance } from '../allowances.js';
+import { getSettings } from '../settings.js';
 
 const router = express.Router();
 
 // Status yang masih boleh diubah/dibatalkan karyawan: belum dicek owner, atau diminta revisi.
 const EDITABLE = ['menunggu_verifikasi', 'dikerjakan'];
 
-function readJobInput(body) {
+async function readJobInput(body) {
+  const { min_stitch: minStitch } = await getSettings();
   return {
     customerName: cleanText(body.customer_name, { label: 'Nama konsumen', min: 2, max: 120, required: true }),
     itemName: cleanText(body.item_name, { label: 'Nama barang', min: 2, max: 150, required: true }),
-    stitch: requireInt(body.stitch_per_item, { label: 'Stitching per barang', max: MAX_STITCH }),
+    stitch: requireInt(body.stitch_per_item, {
+      label: 'Stitching per barang',
+      min: Math.max(minStitch, 1),
+      max: MAX_STITCH,
+    }),
     qty: requireInt(body.quantity_pcs, { label: 'Jumlah barang', max: MAX_QTY }),
     note: cleanText(body.note, { label: 'Catatan', max: 500 }),
   };
@@ -51,14 +58,35 @@ router.get(
        FROM jobs WHERE user_id = ? AND status = 'selesai' AND work_date BETWEEN ? AND ?`,
       [userId, week.start, week.end]
     );
-    const [counts, revisions, recent] = await Promise.all([
+    const settings = await getSettings();
+    const [counts, revisions, recent, allowances, [[me]]] = await Promise.all([
       countByStatus(userId),
       listJobs({ userId, statuses: ['dikerjakan'], sort: 'recent', limit: 20 }),
       listJobs({ userId, limit: 5 }),
+      computeAllowances(pool, { start: week.start, end: week.end, settings, userId }),
+      pool.query('SELECT shift FROM users WHERE id = ?', [userId]),
     ]);
+    const allowance = allowances.get(userId) || emptyAllowance();
+    const wage = Number(income.wage);
     res.json({
       week,
-      income: { wage: Number(income.wage), jobs: Number(income.jobs) },
+      income: {
+        wage,
+        jobs: Number(income.jobs),
+        meal_days: allowance.meal_days,
+        meal_amount: allowance.meal_amount,
+        bonus_amount: allowance.bonus_amount,
+        total: wage + allowance.meal_amount + allowance.bonus_amount,
+      },
+      attendance: {
+        shift: me?.shift || 'siang',
+        days: allowance.days.filter((d) => d >= week.start && d <= week.end),
+        workdays: allowance.workdays,
+        full_week_days: FULL_WEEK_DAYS,
+        meal_allowance: settings.meal_allowance,
+        attendance_bonus: settings.attendance_bonus,
+        active: week.end >= settings.allowance_start,
+      },
       counts,
       revisions,
       recent,
@@ -90,7 +118,7 @@ router.post(
   '/jobs',
   uploadPhoto,
   route(async (req, res) => {
-    const input = readJobInput(req.body);
+    const input = await readJobInput(req.body);
     if (!req.file) throw badRequest('Foto hasil pekerjaan wajib diunggah');
     const wage = calcWage(input.stitch, input.qty);
 
@@ -112,7 +140,7 @@ router.post(
     const photoUrl = await savePhoto(req.file);
     const id = await withTransaction(async (conn) => {
       // Kunci per karyawan: kiriman paralel (klik dobel) diproses satu per satu.
-      await conn.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [req.user.id]);
+      const [[me]] = await conn.query('SELECT shift FROM users WHERE id = ? FOR UPDATE', [req.user.id]);
       const customerId = await findOrCreateCustomer(conn, input.customerName);
       const [[duplicate]] = await conn.query(
         `SELECT id FROM jobs
@@ -127,8 +155,8 @@ router.post(
         `INSERT INTO jobs (
            user_id, customer_id, item_name, target_stitch, target_qty, actual_stitch, actual_qty,
            photo_url, result_note, price_per_item, total_work_value, employee_wage,
-           status, submitted_at, result_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'menunggu_verifikasi', NOW(), NOW())`,
+           status, submitted_at, result_at, attendance_date
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'menunggu_verifikasi', NOW(), NOW(), ?)`,
         [
           req.user.id,
           customerId,
@@ -142,6 +170,7 @@ router.post(
           wage.price_per_item,
           wage.total_work_value,
           wage.employee_wage,
+          attendanceDateFor(me?.shift),
         ]
       );
       return result.insertId;
@@ -156,7 +185,7 @@ router.put(
   '/jobs/:id',
   uploadPhoto,
   route(async (req, res) => {
-    const input = readJobInput(req.body);
+    const input = await readJobInput(req.body);
     const job = await getOwnJob(req.user.id, req.params.id);
     if (!EDITABLE.includes(job.status)) throw conflict(lockedMessage(job.status));
     if (!req.file && !job.photo_url) throw badRequest('Foto hasil pekerjaan wajib diunggah');

@@ -41,9 +41,10 @@ const toForm = (job) => ({
   note: job?.result_note || '',
 });
 
-const isWholeNumber = (value, max) => /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= max;
+const isWholeNumber = (value, max, min = 1) =>
+  /^\d+$/.test(value) && Number(value) >= min && Number(value) <= max;
 
-function JobForm({ initialMode, job, customerNames }) {
+function JobForm({ initialMode, job, customerNames, minStitch = 1 }) {
   const toast = useToast();
   const { refreshAll } = useRefresh();
   // Mode dikunci saat form dibuka, supaya teks tidak berubah setelah status pekerjaan berubah.
@@ -58,7 +59,8 @@ function JobForm({ initialMode, job, customerNames }) {
 
   const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
   const wage = calcWage(form.stitch, form.qty);
-  const stitchInvalid = form.stitch !== '' && !isWholeNumber(form.stitch, MAX_STITCH);
+  const stitchInvalid = form.stitch !== '' && !isWholeNumber(form.stitch, MAX_STITCH, minStitch);
+  const stitchTooLow = stitchInvalid && /^\d+$/.test(form.stitch) && Number(form.stitch) < minStitch;
   const qtyInvalid = form.qty !== '' && !isWholeNumber(form.qty, MAX_QTY);
   const needsPhoto = !photo && !job?.photo_url;
   const incomplete = !form.customer_name.trim() || !form.item_name.trim();
@@ -67,8 +69,12 @@ function JobForm({ initialMode, job, customerNames }) {
     e.preventDefault();
     // Ref, bukan state: dua ketukan cepat bisa lolos sebelum state ter-update.
     if (submittingRef.current || photoBusy) return;
-    if (!isWholeNumber(form.stitch, MAX_STITCH) || !isWholeNumber(form.qty, MAX_QTY)) {
-      toast.error('Stitching dan jumlah barang harus angka bulat lebih dari 0.');
+    if (!isWholeNumber(form.stitch, MAX_STITCH, minStitch)) {
+      toast.error(`Stitching per barang minimal ${formatNumber(minStitch)}.`);
+      return;
+    }
+    if (!isWholeNumber(form.qty, MAX_QTY)) {
+      toast.error('Jumlah barang harus angka bulat lebih dari 0.');
       return;
     }
     if (needsPhoto) {
@@ -174,14 +180,23 @@ function JobForm({ initialMode, job, customerNames }) {
                 className={`input ${stitchInvalid ? 'input-invalid' : ''}`}
                 type="number"
                 inputMode="numeric"
-                min="1"
+                min={minStitch}
                 step="1"
                 placeholder="10000"
                 value={form.stitch}
                 onChange={set('stitch')}
+                aria-invalid={stitchInvalid}
                 required
               />
-              {stitchInvalid && <p className="field-error">Angka bulat 1 - 1.000.000</p>}
+              {stitchInvalid ? (
+                <p className="field-error">
+                  {stitchTooLow
+                    ? `Minimal ${formatNumber(minStitch)} stitching`
+                    : `Angka bulat ${formatNumber(minStitch)} - 1.000.000`}
+                </p>
+              ) : (
+                minStitch > 1 && <p className="field-hint">Minimal {formatNumber(minStitch)}</p>
+              )}
             </div>
             <div className="field">
               <label htmlFor="qty">Jumlah barang (pcs) *</label>
@@ -277,9 +292,11 @@ function JobForm({ initialMode, job, customerNames }) {
 export default function SubmitJobPage({ jobId }) {
   const existing = useApi(jobId ? `/me/jobs/${jobId}` : null, { enabled: Boolean(jobId) });
   const customers = useApi('/customers');
+  const settings = useApi('/settings');
   const customerNames = (customers.data || []).map((c) => c.name);
+  const minStitch = settings.data?.min_stitch || 1;
 
-  if (!jobId) return <JobForm initialMode="new" customerNames={customerNames} />;
+  if (!jobId) return <JobForm initialMode="new" customerNames={customerNames} minStitch={minStitch} />;
 
   if (!existing.data) {
     return (
@@ -314,6 +331,7 @@ export default function SubmitJobPage({ jobId }) {
       initialMode={job.status === 'dikerjakan' ? 'revision' : 'edit'}
       job={job}
       customerNames={customerNames}
+      minStitch={minStitch}
     />
   );
 }

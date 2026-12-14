@@ -4,6 +4,7 @@ import { EmptyState, LoadError, Notice, PageHeader, Spinner } from '../../compon
 import { firstName, formatRupiah } from '../../lib/format';
 import { STATUS, STATUS_ORDER } from '../../lib/jobs';
 import { navigate } from '../../lib/router';
+import { addDays } from '../../lib/week';
 
 // Pekerjaan yang diminta revisi owner: tampilkan di paling atas supaya cepat diperbaiki.
 function RevisionBanners({ revisions }) {
@@ -27,6 +28,27 @@ function RevisionBanners({ revisions }) {
         </div>
       )}
     </Notice>
+  );
+}
+
+const DAY_NAMES = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+
+// Hari masuk kerja minggu ini (dari hari upload): Senin-Sabtu penuh = bonus kehadiran.
+function AttendanceStrip({ week, attendance }) {
+  const present = new Set(attendance.days);
+  return (
+    <div className="attendance-days" aria-label="Hari masuk minggu ini">
+      {DAY_NAMES.map((name, i) => {
+        const day = addDays(week.start, i);
+        const isPresent = present.has(day);
+        return (
+          <span key={day} className={`attendance-day ${isPresent ? 'is-present' : ''}`} title={day}>
+            {isPresent ? '✓ ' : ''}
+            {name}
+          </span>
+        );
+      })}
+    </div>
   );
 }
 
@@ -55,8 +77,20 @@ export default function HomePage({ user, summary }) {
           <section className="hero-card">
             <div>
               <p className="hero-label">Pendapatan minggu ini ({data.week.label})</p>
-              <p className="hero-amount">{formatRupiah(data.income.wage)}</p>
-              <p className="hero-note">Dari {data.income.jobs} pekerjaan yang sudah diverifikasi</p>
+              <p className="hero-amount">{formatRupiah(data.income.total ?? data.income.wage)}</p>
+              <p className="hero-note">
+                Gaji {formatRupiah(data.income.wage)} dari {data.income.jobs} pekerjaan yang sudah diverifikasi
+                {data.attendance?.active && (
+                  <>
+                    <br />
+                    Uang makan {data.income.meal_days} hari {formatRupiah(data.income.meal_amount)}
+                    {data.income.bonus_amount > 0
+                      ? ` + bonus hadir ${formatRupiah(data.income.bonus_amount)}`
+                      : ` · bonus ${formatRupiah(data.attendance.attendance_bonus)} kalau masuk Senin–Sabtu (${data.attendance.workdays}/${data.attendance.full_week_days})`}
+                  </>
+                )}
+              </p>
+              {data.attendance?.active && <AttendanceStrip week={data.week} attendance={data.attendance} />}
             </div>
             <a className="btn btn-light" href="#/riwayat?status=selesai">
               Lihat rincian

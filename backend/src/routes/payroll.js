@@ -5,48 +5,101 @@ import { pool, placeholders, withTransaction } from '../db.js';
 import { addDays, isMonday, isValidDate, periodLabel, todayWIB, weekFromQuery } from '../lib/dates.js';
 import { requireIdList } from '../lib/validate.js';
 import { badRequest, conflict, route } from '../lib/http.js';
+import { claimDays, computeAllowances, emptyAllowance } from '../allowances.js';
+import { getSettings } from '../settings.js';
 
 const router = express.Router();
 const ownerOnly = requireRole('owner');
 const PAYMENT_STATUSES = ['Belum Dibayar', 'Sudah Dibayar'];
 
-// Rekap hanya dari pekerjaan Selesai (sudah diverifikasi), dikelompokkan per karyawan.
+// Gaji pekerjaan per karyawan (hanya pekerjaan Selesai) di periode [start, end].
+async function wageRecap(conn, start, end) {
+  const [rows] = await conn.query(
+    `SELECT user_id, COUNT(*) AS total_jobs, SUM(employee_wage) AS total_wage
+     FROM jobs WHERE status = 'selesai' AND work_date BETWEEN ? AND ?
+     GROUP BY user_id`,
+    [start, end]
+  );
+  return new Map(rows.map((r) => [r.user_id, { total_jobs: Number(r.total_jobs), total_wage: Number(r.total_wage) }]));
+}
+
+const payTotal = (r) => r.total_wage + r.meal_amount + r.bonus_amount;
+
+// Rekap mingguan per karyawan: gaji pekerjaan Selesai + uang makan + bonus kehadiran.
+// Periode yang sudah ditutup memakai angka yang tersimpan saat ditutup.
 router.get(
   '/recap',
   ownerOnly,
   route(async (req, res) => {
     const week = weekFromQuery(req.query);
+    const settings = await getSettings();
     const [[closed]] = await pool.query(
       `SELECT id, period_label, start_date, end_date, created_at FROM payroll_periods
        WHERE start_date <= ? AND end_date >= ? LIMIT 1`,
       [week.end, week.start]
     );
-    const [rows] = await pool.query(
-      `SELECT u.id AS user_id, u.name AS employee_name,
-              COUNT(j.id) AS total_jobs, COALESCE(SUM(j.employee_wage), 0) AS total_wage,
-              pp.payment_status, pp.paid_at
-       FROM jobs j
-       JOIN users u ON u.id = j.user_id
-       LEFT JOIN payroll_payments pp ON pp.user_id = u.id AND pp.period_id = ?
-       WHERE j.status = 'selesai' AND j.work_date BETWEEN ? AND ?
-       GROUP BY u.id, u.name, pp.payment_status, pp.paid_at
-       ORDER BY u.name ASC`,
-      [closed?.id ?? 0, week.start, week.end]
-    );
+
+    let items;
+    if (closed) {
+      const [rows] = await pool.query(
+        `SELECT pp.user_id, u.name AS employee_name, pp.total_jobs, pp.total_wage,
+                pp.meal_days, pp.meal_amount, pp.bonus_amount, pp.payment_status, pp.paid_at
+         FROM payroll_payments pp JOIN users u ON u.id = pp.user_id
+         WHERE pp.period_id = ? ORDER BY u.name ASC`,
+        [closed.id]
+      );
+      items = rows.map((r) => ({ ...r, full_week: r.bonus_amount > 0 }));
+    } else {
+      const [wages, allowances] = await Promise.all([
+        wageRecap(pool, week.start, week.end),
+        computeAllowances(pool, { start: week.start, end: week.end, settings }),
+      ]);
+      const ids = [...new Set([...wages.keys(), ...allowances.keys()])];
+      const [users] = ids.length
+        ? await pool.query(`SELECT id, name FROM users WHERE id IN (${placeholders(ids)})`, ids)
+        : [[]];
+      items = users
+        .map((u) => {
+          const wage = wages.get(u.id) || { total_jobs: 0, total_wage: 0 };
+          const allowance = allowances.get(u.id) || emptyAllowance();
+          return {
+            user_id: u.id,
+            employee_name: u.name,
+            ...wage,
+            meal_days: allowance.meal_days,
+            meal_amount: allowance.meal_amount,
+            bonus_amount: allowance.bonus_amount,
+            workdays: allowance.workdays,
+            full_week: allowance.full_week,
+            payment_status: null,
+            paid_at: null,
+          };
+        })
+        .sort((a, b) => a.employee_name.localeCompare(b.employee_name, 'id'));
+    }
+
     const [[waiting]] = await pool.query(
       `SELECT COUNT(*) AS total FROM jobs WHERE status = 'menunggu_verifikasi'`
     );
-
-    const items = rows.map((r) => ({ ...r, total_jobs: Number(r.total_jobs), total_wage: Number(r.total_wage) }));
+    items = items.map((r) => ({ ...r, total_pay: payTotal(r) }));
+    const sum = (key) => items.reduce((total, r) => total + r[key], 0);
     res.json({
       period: week,
       closed_period: closed || null,
       is_future: week.start > todayWIB(),
       waiting_results: Number(waiting.total),
+      settings: {
+        meal_allowance: settings.meal_allowance,
+        attendance_bonus: settings.attendance_bonus,
+        allowance_start: settings.allowance_start,
+      },
       rows: items,
       totals: {
-        total_jobs: items.reduce((sum, r) => sum + r.total_jobs, 0),
-        total_wage: items.reduce((sum, r) => sum + r.total_wage, 0),
+        total_jobs: sum('total_jobs'),
+        total_wage: sum('total_wage'),
+        meal_amount: sum('meal_amount'),
+        bonus_amount: sum('bonus_amount'),
+        total_pay: sum('total_pay'),
       },
     });
   })
@@ -75,13 +128,11 @@ router.post(
       );
       if (overlap) throw conflict(`Periode ${overlap.period_label} sudah ditutup sebelumnya.`);
 
-      const [recap] = await conn.query(
-        `SELECT user_id, COUNT(*) AS total_jobs, SUM(employee_wage) AS total_wage
-         FROM jobs WHERE status = 'selesai' AND work_date BETWEEN ? AND ?
-         GROUP BY user_id`,
-        [start, end]
-      );
-      if (!recap.length) throw badRequest('Belum ada pekerjaan selesai di periode ini.');
+      const settings = await getSettings(conn);
+      const wages = await wageRecap(conn, start, end);
+      const allowances = await computeAllowances(conn, { start, end, settings });
+      const ids = [...new Set([...wages.keys(), ...allowances.keys()])];
+      if (!ids.length) throw badRequest('Belum ada pekerjaan di periode ini.');
 
       const [period] = await conn.query(
         `INSERT INTO payroll_periods (period_label, start_date, end_date, status)
@@ -89,11 +140,28 @@ router.post(
         [label, start, end]
       );
       await conn.query(
-        `INSERT INTO payroll_payments (period_id, user_id, total_jobs, total_wage, payment_status)
+        `INSERT INTO payroll_payments
+           (period_id, user_id, total_jobs, total_wage, meal_days, meal_amount, bonus_amount, payment_status)
          VALUES ?`,
-        [recap.map((r) => [period.insertId, r.user_id, r.total_jobs, r.total_wage, 'Belum Dibayar'])]
+        [
+          ids.map((id) => {
+            const wage = wages.get(id) || { total_jobs: 0, total_wage: 0 };
+            const allowance = allowances.get(id) || emptyAllowance();
+            return [
+              period.insertId,
+              id,
+              wage.total_jobs,
+              wage.total_wage,
+              allowance.meal_days,
+              allowance.meal_amount,
+              allowance.bonus_amount,
+              'Belum Dibayar',
+            ];
+          }),
+        ]
       );
-      return recap.length;
+      await claimDays(conn, period.insertId, allowances);
+      return ids.length;
     }).catch((err) => {
       if (err.code === 'ER_DUP_ENTRY') throw conflict(`Periode ${label} sudah ditutup sebelumnya.`);
       throw err;
@@ -122,7 +190,9 @@ router.get(
     const [rows] = await pool.query(
       `SELECT pp.id, pp.period_id, pp.user_id, u.name AS employee_name,
               pr.period_label, pr.start_date, pr.end_date,
-              pp.total_jobs, pp.total_wage, pp.payment_status, pp.paid_at
+              pp.total_jobs, pp.total_wage, pp.meal_days, pp.meal_amount, pp.bonus_amount,
+              pp.total_wage + pp.meal_amount + pp.bonus_amount AS total_pay,
+              pp.payment_status, pp.paid_at
        FROM payroll_payments pp
        JOIN users u ON u.id = pp.user_id
        JOIN payroll_periods pr ON pr.id = pp.period_id

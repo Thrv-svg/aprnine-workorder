@@ -26,10 +26,14 @@ export default function RecapPage({ weekStart, onWeekChange }) {
       message: (
         <ul className="plain-list">
           <li>
-            {shown.totals.total_jobs} pekerjaan, total gaji <strong>{formatRupiah(shown.totals.total_wage)}</strong>,
-            masuk daftar Pembayaran gaji.
+            Gaji {shown.totals.total_jobs} pekerjaan {formatRupiah(shown.totals.total_wage)}, uang makan{' '}
+            {formatRupiah(shown.totals.meal_amount)}, bonus kehadiran {formatRupiah(shown.totals.bonus_amount)}.
+          </li>
+          <li>
+            Total <strong>{formatRupiah(shown.totals.total_pay)}</strong> masuk daftar Pembayaran gaji.
           </li>
           <li>Pekerjaan yang diverifikasi setelah ini otomatis masuk periode berikutnya.</li>
+          <li>Upload setelah ini tetap dapat uang makan, dibayar di periode berikutnya.</li>
         </ul>
       ),
       confirmLabel: 'Tutup periode',
@@ -56,7 +60,7 @@ export default function RecapPage({ weekStart, onWeekChange }) {
     <>
       <PageHeader
         title="Rekap gaji mingguan"
-        subtitle={`Periode ${label} · hanya pekerjaan yang sudah diverifikasi`}
+        subtitle={`Periode ${label} · gaji dari pekerjaan yang sudah diverifikasi, ditambah uang makan & bonus kehadiran`}
         actions={
           <>
             <WeekPicker start={weekStart} onChange={onWeekChange} />
@@ -72,17 +76,20 @@ export default function RecapPage({ weekStart, onWeekChange }) {
       {shown && (
         <section className="card">
           {shown.rows.length === 0 ? (
-            <EmptyState title="Belum ada pekerjaan selesai di periode ini">
-              Gaji masuk rekap setelah hasil pekerjaan diverifikasi.
+            <EmptyState title="Belum ada pekerjaan di periode ini">
+              Gaji masuk rekap setelah pekerjaan diverifikasi. Uang makan dihitung dari hari karyawan upload.
             </EmptyState>
           ) : (
             <table className="table table-responsive">
               <thead>
                 <tr>
                   <th>Karyawan</th>
-                  <th>Total pekerjaan</th>
+                  <th>Pekerjaan</th>
+                  <th className="num">Gaji kerja</th>
+                  <th className="num">Uang makan</th>
+                  <th className="num">Bonus hadir</th>
                   {closed && <th>Status bayar</th>}
-                  <th className="num">Total gaji</th>
+                  <th className="num">Total</th>
                 </tr>
               </thead>
               <tbody>
@@ -90,6 +97,23 @@ export default function RecapPage({ weekStart, onWeekChange }) {
                   <tr key={row.user_id}>
                     <td data-label="Karyawan">{row.employee_name}</td>
                     <td data-label="Pekerjaan">{row.total_jobs}</td>
+                    <td data-label="Gaji kerja" className="num">
+                      {formatRupiah(row.total_wage)}
+                    </td>
+                    <td data-label="Uang makan" className="num">
+                      <span>
+                        {formatRupiah(row.meal_amount)} <small className="muted">({row.meal_days} hari)</small>
+                      </span>
+                    </td>
+                    <td data-label="Bonus hadir" className="num">
+                      {row.bonus_amount > 0 ? (
+                        formatRupiah(row.bonus_amount)
+                      ) : (
+                        <small className="muted">
+                          {closed ? 'Tidak dapat' : `${row.workdays ?? 0}/6 hari`}
+                        </small>
+                      )}
+                    </td>
                     {closed && (
                       <td data-label="Status">
                         <Pill tone={row.payment_status === 'Sudah Dibayar' ? 'green' : 'amber'}>
@@ -97,8 +121,8 @@ export default function RecapPage({ weekStart, onWeekChange }) {
                         </Pill>
                       </td>
                     )}
-                    <td data-label="Total gaji" className="num">
-                      {formatRupiah(row.total_wage)}
+                    <td data-label="Total" className="num">
+                      <strong>{formatRupiah(row.total_pay)}</strong>
                     </td>
                   </tr>
                 ))}
@@ -107,15 +131,31 @@ export default function RecapPage({ weekStart, onWeekChange }) {
                 <tr>
                   <td>Total</td>
                   <td data-label="Pekerjaan">{shown.totals.total_jobs}</td>
-                  {closed && <td className="hide-mobile" />}
-                  <td data-label="Total gaji" className="num">
+                  <td data-label="Gaji kerja" className="num">
                     {formatRupiah(shown.totals.total_wage)}
+                  </td>
+                  <td data-label="Uang makan" className="num">
+                    {formatRupiah(shown.totals.meal_amount)}
+                  </td>
+                  <td data-label="Bonus hadir" className="num">
+                    {formatRupiah(shown.totals.bonus_amount)}
+                  </td>
+                  {closed && <td className="hide-mobile" />}
+                  <td data-label="Total" className="num">
+                    {formatRupiah(shown.totals.total_pay)}
                   </td>
                 </tr>
               </tfoot>
             </table>
           )}
 
+          {shown.settings && (
+            <p className="table-caption muted small">
+              Uang makan {formatRupiah(shown.settings.meal_allowance)}/hari upload (hari Minggu juga dapat). Bonus
+              kehadiran {formatRupiah(shown.settings.attendance_bonus)} kalau upload penuh Senin–Sabtu. Nominal bisa
+              diubah di menu Akun &amp; pengaturan.
+            </p>
+          )}
           <div className="card-actions">
             {closed ? (
               <Notice

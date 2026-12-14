@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS users (
   avatar_url VARCHAR(255) NULL,
   is_active TINYINT(1) NOT NULL DEFAULT 1,
   approval_status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+  -- Shift: siang (Senin-Sabtu) / malam (Minggu malam - Sabtu subuh). Menentukan hari kerja untuk uang makan.
+  shift ENUM('siang', 'malam') NOT NULL DEFAULT 'siang',
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -55,11 +57,14 @@ CREATE TABLE IF NOT EXISTS jobs (
   verified_at DATETIME NULL,
   -- Tanggal masuk rekap gaji (WIB), diisi saat diverifikasi.
   work_date DATE NULL,
+  -- Hari kerja (WIB) saat pertama diupload, menurut shift karyawan. Dasar uang makan.
+  attendance_date DATE NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   KEY idx_jobs_user_status (user_id, status),
   KEY idx_jobs_status (status),
   KEY idx_jobs_work_date (work_date),
+  KEY idx_jobs_attendance (user_id, attendance_date),
   CONSTRAINT fk_jobs_user FOREIGN KEY (user_id) REFERENCES users(id),
   CONSTRAINT fk_jobs_customer FOREIGN KEY (customer_id) REFERENCES customers(id)
 );
@@ -80,6 +85,10 @@ CREATE TABLE IF NOT EXISTS payroll_payments (
   user_id INT NOT NULL,
   total_jobs INT NOT NULL DEFAULT 0,
   total_wage DECIMAL(14,2) NOT NULL DEFAULT 0,
+  -- Uang makan (hari masuk x nominal) dan bonus kehadiran, dihitung saat periode ditutup.
+  meal_days INT NOT NULL DEFAULT 0,
+  meal_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+  bonus_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
   payment_status ENUM('Belum Dibayar', 'Sudah Dibayar') NOT NULL DEFAULT 'Belum Dibayar',
   paid_at DATETIME NULL DEFAULT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -87,3 +96,27 @@ CREATE TABLE IF NOT EXISTS payroll_payments (
   FOREIGN KEY (period_id) REFERENCES payroll_periods(id) ON DELETE CASCADE,
   FOREIGN KEY (user_id) REFERENCES users(id)
 );
+
+-- Hari yang uang makannya sudah dibayar lewat suatu periode (supaya tidak dihitung dua kali).
+CREATE TABLE IF NOT EXISTS attendance_days (
+  user_id INT NOT NULL,
+  work_day DATE NOT NULL,
+  period_id INT NOT NULL,
+  PRIMARY KEY (user_id, work_day),
+  KEY idx_attendance_period (period_id),
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  FOREIGN KEY (period_id) REFERENCES payroll_periods(id) ON DELETE CASCADE
+);
+
+-- Pengaturan yang bisa diubah owner dari aplikasi.
+CREATE TABLE IF NOT EXISTS app_settings (
+  setting_key VARCHAR(50) PRIMARY KEY,
+  setting_value VARCHAR(100) NOT NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+INSERT IGNORE INTO app_settings (setting_key, setting_value) VALUES
+  ('min_stitch', '4700'),
+  ('meal_allowance', '15000'),
+  ('attendance_bonus', '10000'),
+  ('allowance_start', '2026-12-14');

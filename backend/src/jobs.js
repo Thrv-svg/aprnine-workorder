@@ -18,7 +18,10 @@ const JOB_SELECT = `
     j.price_per_item, j.total_work_value, j.employee_wage,
     j.status, j.owner_note, j.reject_reason, j.revision_note,
     j.submitted_at, j.approved_at, j.rejected_at, j.result_at, j.revision_at, j.verified_at,
-    j.work_date, ${JOB_DATE_SQL} AS job_date
+    j.work_date, ${JOB_DATE_SQL} AS job_date, j.attendance_date,
+    EXISTS (
+      SELECT 1 FROM payroll_periods p WHERE j.work_date BETWEEN p.start_date AND p.end_date
+    ) AS period_closed
   FROM jobs j
   JOIN users u ON u.id = j.user_id
   JOIN customers c ON c.id = j.customer_id`;

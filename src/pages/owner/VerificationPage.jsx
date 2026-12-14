@@ -73,7 +73,7 @@ function VerifyActions({ job, onDone }) {
   const verify = async () => {
     const ok = await dialog.confirm({
       title: 'Verifikasi pekerjaan ini?',
-      message: `${job.item_name} oleh ${job.employee_name} (${formatRupiah(job.employee_wage)}) masuk rekap gaji dan tidak bisa diubah lagi.`,
+      message: `${job.item_name} oleh ${job.employee_name} (${formatRupiah(job.employee_wage)}) masuk rekap gaji. Kalau ternyata salah, verifikasi masih bisa dibatalkan selama periodenya belum ditutup.`,
       confirmLabel: 'Verifikasi',
       tone: 'success',
     });
@@ -112,6 +112,56 @@ function VerifyActions({ job, onDone }) {
   );
 }
 
+// Batalkan verifikasi: pekerjaan Selesai dikembalikan ke karyawan (Perlu revisi).
+// Hanya bisa selama periode gajinya belum ditutup.
+function UnverifyAction({ job }) {
+  const dialog = useDialog();
+  const { refreshAll } = useRefresh();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+
+  if (job.period_closed) {
+    return (
+      <p className="muted small">
+        Periode gaji pekerjaan ini sudah ditutup, jadi verifikasinya tidak bisa dibatalkan lagi.
+      </p>
+    );
+  }
+
+  const unverify = async () => {
+    const reason = await dialog.askText({
+      title: 'Batalkan verifikasi?',
+      subtitle: `${job.item_name} · oleh ${job.employee_name}`,
+      label: 'Yang perlu diperbaiki',
+      placeholder: 'Contoh: jumlah pcs ternyata kurang, foto bukan barang ini.',
+      hint: `Gaji ${formatRupiah(job.employee_wage)} keluar dari rekap. Karyawan memperbaiki lalu mengirim ulang.`,
+      confirmLabel: 'Batalkan verifikasi',
+      tone: 'danger',
+    });
+    if (!reason) return;
+    setBusy(true);
+    try {
+      const data = await api.post(`/owner/jobs/${job.id}/unverify`, { reason });
+      toast.success(data.message);
+      refreshAll();
+    } catch (err) {
+      toast.error(err.message);
+      if (err.status === 409) refreshAll();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="detail-footer">
+      <p className="muted small">Salah verifikasi? Kembalikan ke karyawan untuk diperbaiki.</p>
+      <button type="button" className="btn btn-outline-danger" onClick={unverify} disabled={busy}>
+        <Icon name="arrowLeft" size={16} /> {busy ? 'Membatalkan...' : 'Batalkan verifikasi'}
+      </button>
+    </div>
+  );
+}
+
 function Detail({ tab, job, onDone, onBack }) {
   return (
     <section className="card detail-card">
@@ -134,6 +184,7 @@ function Detail({ tab, job, onDone, onBack }) {
         <>
           <JobInfo job={job} />
           <AmountBox label="Gaji karyawan (25%)" amount={job.employee_wage} tone={job.status === 'selesai' ? 'green' : 'blue'} />
+          {job.status === 'selesai' && <UnverifyAction key={job.id} job={job} />}
         </>
       )}
     </section>

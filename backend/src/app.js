@@ -11,6 +11,7 @@ import authRoutes from './routes/auth.js';
 import employeeRoutes from './routes/employee.js';
 import ownerRoutes from './routes/owner.js';
 import payrollRoutes from './routes/payroll.js';
+import { getSettings } from './settings.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -49,6 +50,15 @@ app.get(
   route(async (_req, res) => {
     const [rows] = await pool.query('SELECT id, name FROM customers ORDER BY name ASC LIMIT 1000');
     res.json(rows);
+  })
+);
+
+// Pengaturan yang perlu diketahui semua pengguna (mis. minimal stitching di form input).
+app.get(
+  '/api/settings',
+  requireAuth,
+  route(async (_req, res) => {
+    res.json(await getSettings());
   })
 );
 

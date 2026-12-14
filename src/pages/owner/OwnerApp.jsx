@@ -31,7 +31,7 @@ export default function OwnerApp({ user, onLogout }) {
     { key: 'rekap', label: 'Rekap gaji mingguan', shortLabel: 'Rekap', icon: 'file' },
     { key: 'pembayaran', label: 'Pembayaran gaji', shortLabel: 'Bayar', icon: 'cash', badge: counts.unpaid_payments || 0 },
     { key: 'spreadsheet', label: 'Spreadsheet', shortLabel: 'Sheet', icon: 'table' },
-    { key: 'akun', label: 'Akun karyawan', shortLabel: 'Akun', icon: 'users', badge: counts.pending_accounts || 0 },
+    { key: 'akun', label: 'Akun & pengaturan', shortLabel: 'Akun', icon: 'users', badge: counts.pending_accounts || 0 },
   ];
 
   let content;
