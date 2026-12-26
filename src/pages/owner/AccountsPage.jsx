@@ -7,8 +7,8 @@ import { useApi, useRefresh } from '../../lib/useApi';
 
 const SETTING_FIELDS = [
   ['min_stitch', 'Minimal stitching / barang', 'Input di bawah angka ini ditolak (merah).'],
-  ['meal_allowance', 'Uang makan per hari (Rp)', 'Per hari karyawan upload pekerjaan, termasuk Minggu.'],
-  ['attendance_bonus', 'Bonus kehadiran (Rp)', 'Kalau upload penuh Senin–Sabtu dalam seminggu.'],
+  ['meal_allowance', 'Uang makan per hari (Rp)', 'Per hari upload yang sudah diverifikasi, maksimal 6 hari seminggu.'],
+  ['attendance_bonus', 'Bonus kehadiran (Rp)', 'Kalau hari yang diverifikasi penuh Senin–Sabtu.'],
 ];
 
 // Pengaturan: minimal stitching, uang makan, bonus kehadiran. Berlaku untuk periode yang belum ditutup.
@@ -68,6 +68,7 @@ function SettingsCard() {
           <p className="muted small">
             Nominal baru berlaku untuk periode yang belum ditutup. Periode yang sudah ditutup tidak berubah.
             {data && ` Sekarang: makan ${formatRupiah(data.meal_allowance)}/hari, bonus ${formatRupiah(data.attendance_bonus)}.`}
+            {' '}Shift siang/malam tidak perlu diatur, dibaca otomatis dari jam upload.
           </p>
           <div className="card-actions">
             {draft && (
@@ -82,37 +83,6 @@ function SettingsCard() {
         </form>
       )}
     </section>
-  );
-}
-
-// Shift menentukan hari kerja untuk uang makan. Malam: Minggu malam - Senin subuh dihitung Senin.
-function ShiftSelect({ account, onChanged }) {
-  const toast = useToast();
-  const [busy, setBusy] = useState(false);
-  const change = async (e) => {
-    const shift = e.target.value;
-    setBusy(true);
-    try {
-      const res = await api.post(`/owner/accounts/${account.id}/shift`, { shift });
-      toast.success(`${account.name}: ${res.message.toLowerCase()}`);
-      onChanged();
-    } catch (err) {
-      toast.error(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <select
-      className="input input-sm"
-      value={account.shift || 'siang'}
-      onChange={change}
-      disabled={busy}
-      aria-label={`Shift ${account.name}`}
-    >
-      <option value="siang">Shift siang</option>
-      <option value="malam">Shift malam</option>
-    </select>
   );
 }
 
@@ -181,7 +151,6 @@ export default function AccountsPage() {
                 <span>Daftar {formatDateTime(a.created_at)}</span>
               </div>
               <div className="row-actions">
-                {a.approval_status === 'approved' && <ShiftSelect account={a} onChanged={reload} />}
                 {a.approval_status !== 'approved' && (
                   <button
                     type="button"

@@ -12,7 +12,6 @@ import {
 import { isValidDate, todayWIB, weekFromQuery } from '../lib/dates.js';
 import { cleanText, requireId, requireIdList } from '../lib/validate.js';
 import { badRequest, conflict, notFound, route } from '../lib/http.js';
-import { SHIFTS } from '../allowances.js';
 import { getSettings, updateSettings } from '../settings.js';
 
 const router = express.Router();
@@ -235,7 +234,7 @@ router.get(
   route(async (req, res) => {
     const status = ACCOUNT_STATUSES.includes(req.query.status) ? req.query.status : 'pending';
     const [items] = await pool.query(
-      `SELECT id, name, email, avatar_url, approval_status, shift, created_at
+      `SELECT id, name, email, avatar_url, approval_status, created_at
        FROM users WHERE role = 'karyawan' AND approval_status = ?
        ORDER BY created_at DESC, id DESC`,
       [status]
@@ -271,21 +270,6 @@ router.post(
     res.json({
       message: status === 'approved' ? 'Akun karyawan disetujui' : 'Akses akun karyawan dicabut',
     });
-  })
-);
-
-// Shift karyawan (siang/malam): menentukan hari kerja untuk uang makan.
-router.post(
-  '/accounts/:id/shift',
-  route(async (req, res) => {
-    const { shift } = req.body;
-    if (!SHIFTS.includes(shift)) throw badRequest('Shift tidak valid');
-    const [result] = await pool.query(
-      `UPDATE users SET shift = ? WHERE id = ? AND role = 'karyawan'`,
-      [shift, requireId(req.params.id)]
-    );
-    if (!result.affectedRows) throw notFound('Akun karyawan tidak ditemukan');
-    res.json({ message: `Shift diubah ke ${shift === 'malam' ? 'malam' : 'siang'}` });
   })
 );
 

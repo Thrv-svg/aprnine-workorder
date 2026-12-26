@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS users (
   avatar_url VARCHAR(255) NULL,
   is_active TINYINT(1) NOT NULL DEFAULT 1,
   approval_status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
-  -- Shift: siang (Senin-Sabtu) / malam (Minggu malam - Sabtu subuh). Menentukan hari kerja untuk uang makan.
+  -- Tidak dipakai lagi: shift siang/malam sekarang dibaca otomatis dari jam upload (backend/src/allowances.js).
   shift ENUM('siang', 'malam') NOT NULL DEFAULT 'siang',
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   verified_at DATETIME NULL,
   -- Tanggal masuk rekap gaji (WIB), diisi saat diverifikasi.
   work_date DATE NULL,
-  -- Hari kerja (WIB) saat pertama diupload, menurut shift karyawan. Dasar uang makan.
+  -- Tidak dipakai lagi: hari kerja sekarang dihitung dari submitted_at (backend/src/allowances.js).
   attendance_date DATE NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS payroll_payments (
   user_id INT NOT NULL,
   total_jobs INT NOT NULL DEFAULT 0,
   total_wage DECIMAL(14,2) NOT NULL DEFAULT 0,
-  -- Uang makan (hari masuk x nominal) dan bonus kehadiran, dihitung saat periode ditutup.
+  -- Uang makan (hari masuk x nominal, maks. 6 hari per minggu) dan bonus kehadiran, dihitung saat periode ditutup.
   meal_days INT NOT NULL DEFAULT 0,
   meal_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
   bonus_amount DECIMAL(14,2) NOT NULL DEFAULT 0,

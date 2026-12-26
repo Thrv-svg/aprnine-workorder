@@ -508,12 +508,6 @@ select.input {
   cursor: pointer;
 }
 
-.input.input-sm {
-  width: auto;
-  min-height: 40px;
-  padding: 8px 12px;
-}
-
 .input:focus {
   outline: none;
   border-color: #6f97de;
@@ -1536,6 +1530,10 @@ select.input {
 .attendance-day.is-present {
   background: #fff;
   color: var(--navy, #13204a);
+}
+
+.attendance-days + .hero-note {
+  margin-top: 8px;
 }
 
 .settings-grid {

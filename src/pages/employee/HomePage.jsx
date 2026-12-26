@@ -3,6 +3,7 @@ import JobRow from '../../components/JobRow';
 import { EmptyState, LoadError, Notice, PageHeader, Spinner } from '../../components/ui';
 import { firstName, formatRupiah } from '../../lib/format';
 import { STATUS, STATUS_ORDER } from '../../lib/jobs';
+import { mealDaysText } from '../../lib/pay';
 import { navigate } from '../../lib/router';
 import { addDays } from '../../lib/week';
 
@@ -33,7 +34,7 @@ function RevisionBanners({ revisions }) {
 
 const DAY_NAMES = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
 
-// Hari masuk kerja minggu ini (dari hari upload): Senin-Sabtu penuh = bonus kehadiran.
+// Hari masuk kerja minggu ini (hari upload yang pekerjaannya sudah diverifikasi): Senin-Sabtu penuh = bonus.
 function AttendanceStrip({ week, attendance }) {
   const present = new Set(attendance.days);
   return (
@@ -83,14 +84,19 @@ export default function HomePage({ user, summary }) {
                 {data.attendance?.active && (
                   <>
                     <br />
-                    Uang makan {data.income.meal_days} hari {formatRupiah(data.income.meal_amount)}
+                    Uang makan {formatRupiah(data.income.meal_amount)} ({mealDaysText(data.income)})
                     {data.income.bonus_amount > 0
                       ? ` + bonus hadir ${formatRupiah(data.income.bonus_amount)}`
                       : ` · bonus ${formatRupiah(data.attendance.attendance_bonus)} kalau masuk Senin–Sabtu (${data.attendance.workdays}/${data.attendance.full_week_days})`}
                   </>
                 )}
               </p>
-              {data.attendance?.active && <AttendanceStrip week={data.week} attendance={data.attendance} />}
+              {data.attendance?.active && (
+                <>
+                  <AttendanceStrip week={data.week} attendance={data.attendance} />
+                  <p className="hero-note small">Hari dicentang setelah pekerjaannya diverifikasi owner.</p>
+                </>
+              )}
             </div>
             <a className="btn btn-light" href="#/riwayat?status=selesai">
               Lihat rincian

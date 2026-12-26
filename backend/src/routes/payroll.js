@@ -5,7 +5,7 @@ import { pool, placeholders, withTransaction } from '../db.js';
 import { addDays, isMonday, isValidDate, periodLabel, todayWIB, weekFromQuery } from '../lib/dates.js';
 import { requireIdList } from '../lib/validate.js';
 import { badRequest, conflict, route } from '../lib/http.js';
-import { claimDays, computeAllowances, emptyAllowance } from '../allowances.js';
+import { LATE_DAYS_SQL, claimDays, computeAllowances, emptyAllowance } from '../allowances.js';
 import { getSettings } from '../settings.js';
 
 const router = express.Router();
@@ -41,14 +41,16 @@ router.get(
 
     let items;
     if (closed) {
-      const [rows] = await pool.query(
+      [items] = await pool.query(
         `SELECT pp.user_id, u.name AS employee_name, pp.total_jobs, pp.total_wage,
-                pp.meal_days, pp.meal_amount, pp.bonus_amount, pp.payment_status, pp.paid_at
-         FROM payroll_payments pp JOIN users u ON u.id = pp.user_id
+                pp.meal_days, ${LATE_DAYS_SQL} AS late_days, pp.meal_amount, pp.bonus_amount,
+                pp.payment_status, pp.paid_at
+         FROM payroll_payments pp
+         JOIN users u ON u.id = pp.user_id
+         JOIN payroll_periods pr ON pr.id = pp.period_id
          WHERE pp.period_id = ? ORDER BY u.name ASC`,
         [closed.id]
       );
-      items = rows.map((r) => ({ ...r, full_week: r.bonus_amount > 0 }));
     } else {
       const [wages, allowances] = await Promise.all([
         wageRecap(pool, week.start, week.end),
@@ -67,10 +69,10 @@ router.get(
             employee_name: u.name,
             ...wage,
             meal_days: allowance.meal_days,
+            late_days: allowance.late_days,
             meal_amount: allowance.meal_amount,
             bonus_amount: allowance.bonus_amount,
             workdays: allowance.workdays,
-            full_week: allowance.full_week,
             payment_status: null,
             paid_at: null,
           };
@@ -190,7 +192,8 @@ router.get(
     const [rows] = await pool.query(
       `SELECT pp.id, pp.period_id, pp.user_id, u.name AS employee_name,
               pr.period_label, pr.start_date, pr.end_date,
-              pp.total_jobs, pp.total_wage, pp.meal_days, pp.meal_amount, pp.bonus_amount,
+              pp.total_jobs, pp.total_wage, pp.meal_days, ${LATE_DAYS_SQL} AS late_days,
+              pp.meal_amount, pp.bonus_amount,
               pp.total_wage + pp.meal_amount + pp.bonus_amount AS total_pay,
               pp.payment_status, pp.paid_at
        FROM payroll_payments pp

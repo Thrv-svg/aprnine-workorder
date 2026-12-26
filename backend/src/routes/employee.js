@@ -15,7 +15,7 @@ import { weekOf } from '../lib/dates.js';
 import { calcWage } from '../lib/wage.js';
 import { MAX_QTY, MAX_STITCH, cleanText, requireId, requireInt } from '../lib/validate.js';
 import { badRequest, conflict, notFound, route } from '../lib/http.js';
-import { FULL_WEEK_DAYS, attendanceDateFor, computeAllowances, emptyAllowance } from '../allowances.js';
+import { FULL_WEEK_DAYS, LATE_DAYS_SQL, computeAllowances, emptyAllowance } from '../allowances.js';
 import { getSettings } from '../settings.js';
 
 const router = express.Router();
@@ -59,28 +59,35 @@ router.get(
       [userId, week.start, week.end]
     );
     const settings = await getSettings();
-    const [counts, revisions, recent, allowances, [[me]]] = await Promise.all([
+    const [counts, revisions, recent, allowances, [[closed]]] = await Promise.all([
       countByStatus(userId),
       listJobs({ userId, statuses: ['dikerjakan'], sort: 'recent', limit: 20 }),
       listJobs({ userId, limit: 5 }),
       computeAllowances(pool, { start: week.start, end: week.end, settings, userId }),
-      pool.query('SELECT shift FROM users WHERE id = ?', [userId]),
+      pool.query(
+        `SELECT pp.meal_days, pp.meal_amount, pp.bonus_amount, ${LATE_DAYS_SQL} AS late_days
+         FROM payroll_payments pp JOIN payroll_periods pr ON pr.id = pp.period_id
+         WHERE pp.user_id = ? AND pr.start_date = ?`,
+        [userId, week.start]
+      ),
     ]);
     const allowance = allowances.get(userId) || emptyAllowance();
+    // Periode minggu ini sudah ditutup: pakai angka yang tersimpan, sama dengan yang dibayar.
+    const pay = closed || allowance;
     const wage = Number(income.wage);
     res.json({
       week,
       income: {
         wage,
         jobs: Number(income.jobs),
-        meal_days: allowance.meal_days,
-        meal_amount: allowance.meal_amount,
-        bonus_amount: allowance.bonus_amount,
-        total: wage + allowance.meal_amount + allowance.bonus_amount,
+        meal_days: pay.meal_days,
+        late_days: pay.late_days,
+        meal_amount: pay.meal_amount,
+        bonus_amount: pay.bonus_amount,
+        total: wage + pay.meal_amount + pay.bonus_amount,
       },
       attendance: {
-        shift: me?.shift || 'siang',
-        days: allowance.days.filter((d) => d >= week.start && d <= week.end),
+        days: allowance.present,
         workdays: allowance.workdays,
         full_week_days: FULL_WEEK_DAYS,
         meal_allowance: settings.meal_allowance,
@@ -140,7 +147,7 @@ router.post(
     const photoUrl = await savePhoto(req.file);
     const id = await withTransaction(async (conn) => {
       // Kunci per karyawan: kiriman paralel (klik dobel) diproses satu per satu.
-      const [[me]] = await conn.query('SELECT shift FROM users WHERE id = ? FOR UPDATE', [req.user.id]);
+      await conn.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [req.user.id]);
       const customerId = await findOrCreateCustomer(conn, input.customerName);
       const [[duplicate]] = await conn.query(
         `SELECT id FROM jobs
@@ -155,8 +162,8 @@ router.post(
         `INSERT INTO jobs (
            user_id, customer_id, item_name, target_stitch, target_qty, actual_stitch, actual_qty,
            photo_url, result_note, price_per_item, total_work_value, employee_wage,
-           status, submitted_at, result_at, attendance_date
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'menunggu_verifikasi', NOW(), NOW(), ?)`,
+           status, submitted_at, result_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'menunggu_verifikasi', NOW(), NOW())`,
         [
           req.user.id,
           customerId,
@@ -170,7 +177,6 @@ router.post(
           wage.price_per_item,
           wage.total_work_value,
           wage.employee_wage,
-          attendanceDateFor(me?.shift),
         ]
       );
       return result.insertId;
